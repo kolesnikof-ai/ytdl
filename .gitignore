@@ -1,6 +1,3 @@
-data/*
-!data/example.json
-
 downloads/*
 !downloads/.gitkeep
 __pycache__/
