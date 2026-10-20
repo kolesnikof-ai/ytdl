@@ -1,4 +1,6 @@
-# ytdl
+# YTDL - batch downloader for YouTube
+
+![Search tab with the catalog list, counters, and the search field](img/screenshot.webp)
 
 [Русская версия](README.ru.md)
 

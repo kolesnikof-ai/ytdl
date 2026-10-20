@@ -1,4 +1,6 @@
-# ytdl
+# YTDL - пакетный загрузчик для YouTube
+
+![Вкладка Search со списком каталога, счётчиками и полем поиска](img/screenshot.webp)
 
 [English version](README.md)
 
