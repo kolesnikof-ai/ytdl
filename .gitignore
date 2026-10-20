@@ -1,0 +1,12 @@
+data/*
+!data/example.json
+
+downloads/*
+!downloads/.gitkeep
+__pycache__/
+.cursor/
+*.py[cod]
+.venv/
+.pytest_cache/
+*.egg-info/
+.mypy_cache/

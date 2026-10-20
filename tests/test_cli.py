@@ -1,0 +1,265 @@
+import io
+import json
+import tempfile
+import threading
+import time
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+
+from prompt_toolkit.input import create_pipe_input
+from prompt_toolkit.output import DummyOutput
+
+from ytdl.cli import main, resolve_locations, resolve_source
+from ytdl.library import prepare
+from ytdl.session import _Screen, build_app
+from ytdl.state import enqueue, save_state
+from ytdl.theme import (
+    load_catalog_sort,
+    load_colors,
+    load_download_settings,
+    load_paths,
+    load_screen_settings,
+    parse_duration,
+    style_token,
+)
+
+
+class CliTests(unittest.TestCase):
+    def test_status_queue_and_clear(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            source = root / "show.json"
+            source.write_text(
+                json.dumps(
+                    [
+                        {"id": "bbb", "title": "Second"},
+                        {"id": "aaa", "title": "First"},
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            out = root / "downloads"
+            stdout = io.StringIO()
+            with redirect_stdout(stdout):
+                code = main(["--source", str(source), "--out", str(out), "status"])
+            self.assertEqual(code, 0)
+            self.assertIn("Data: show.json", stdout.getvalue())
+            self.assertIn("Total: 2", stdout.getvalue())
+            self.assertIn("Excluded: 0", stdout.getvalue())
+            self.assertNotIn("Search:", stdout.getvalue())
+
+            prepared = prepare(source, out)
+            enqueue(prepared.state, ["bbb", "aaa"])
+            save_state(prepared.state_path, prepared.state)
+            stdout = io.StringIO()
+            with redirect_stdout(stdout):
+                self.assertEqual(main(["--source", str(source), "--out", str(out), "queue"]), 0)
+            text = stdout.getvalue()
+            self.assertLess(text.index("Second"), text.index("First"))
+
+            stdout = io.StringIO()
+            with redirect_stdout(stdout):
+                self.assertEqual(
+                    main(["--source", str(source), "--out", str(out), "queue", "clear"]),
+                    0,
+                )
+            self.assertIn("Removed 2", stdout.getvalue())
+            stdout = io.StringIO()
+            with redirect_stdout(stdout):
+                main(["--source", str(source), "--out", str(out), "start"])
+            self.assertIn("Queue is empty", stdout.getvalue())
+
+    def test_missing_source_and_ambiguous_directory(self) -> None:
+        stderr = io.StringIO()
+        with redirect_stderr(stderr):
+            code = main(["--source", "missing.json", "status"])
+        self.assertEqual(code, 2)
+        self.assertIn("source not found", stderr.getvalue())
+        with tempfile.TemporaryDirectory() as raw:
+            directory = Path(raw)
+            (directory / "a.json").write_text("[]", encoding="utf-8")
+            (directory / "b.json").write_text("[]", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                resolve_source(None, directory, interactive=False)
+
+    def test_screen_queues_marks_in_catalog_order_and_pages(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            entries = [{"id": f"id{number}", "title": f"Video {number}"} for number in range(1, 26)]
+            source = root / "show.json"
+            source.write_text(json.dumps(entries), encoding="utf-8")
+            prepared = prepare(source, root / "downloads")
+            screen = _Screen(prepared)
+            screen.marks = {"id25", "id3", "id10"}
+            screen.add_to_queue()
+            self.assertEqual(prepared.state.queue, ["id3", "id10", "id25"])
+            screen.view = "queue"
+            hint = "".join(part for _style, part in screen.hints())
+            self.assertIn("Delete: Remove", hint)
+            self.assertIn("Tab: Done", hint)
+            self.assertNotIn("Page:", hint)
+            prepared.state.items["id1"].status = "failed"
+            prepared.state.items["id1"].error = "ERROR: This video is unavailable"
+            screen.view = "failed"
+            failed_text = "".join(part for _style, part in screen.body())
+            self.assertIn("FAILED", failed_text)
+            self.assertIn("Video unavailable", failed_text)
+            self.assertIn("Video 1", failed_text)
+            fresh = _Screen(prepared)
+            search_text = "".join(part for _style, part in fresh.body())
+            search_hint = "".join(part for _style, part in fresh.hints())
+            self.assertIn("SEARCH", search_text)
+            self.assertNotIn(">", search_text)
+            fresh.marks = {"id2", "id4"}
+            marked = fresh.body()
+            self.assertIn(("class:row_mark", "*"), marked)
+            self.assertNotIn(("class:selected class:row_mark", "*"), marked)
+            self.assertIn(("class:row_number", "02"), marked)
+            self.assertIn(("class:selected class:row_mark", " "), marked)
+            self.assertIn(("class:selected class:row_mark", "Video 2"), marked)
+            self.assertIn(("class:row_number", "04"), marked)
+            self.assertIn(("class:row_mark", "Video 4"), marked)
+            self.assertIn("Enter: Add", search_hint)
+            self.assertIn("Ctrl+E: Exclude", search_hint)
+
+    def test_undated_titles_use_the_excluded_color(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            source = root / "show.json"
+            source.write_text(
+                json.dumps(
+                    [
+                        {"id": "dated", "title": "Has date", "published": "2024-01-01"},
+                        {"id": "plain", "title": "No date"},
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            screen = _Screen(prepare(source, root / "downloads"))
+            body = screen.body()
+            self.assertIn(("class:row_undated", "No date"), body)
+            self.assertIn(("class:selected", "Has date"), body)
+            self.assertNotIn(("class:row_undated", "Has date"), body)
+
+    def test_interactive_search_adds_the_best_match(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            entries = [{"id": f"id{number}", "title": f"Video {number}"} for number in (1, 2, 25)]
+            source = root / "show.json"
+            source.write_text(json.dumps(entries), encoding="utf-8")
+            prepared = prepare(source, root / "downloads")
+            with create_pipe_input() as pipe:
+                app = build_app(prepared, input=pipe, output=DummyOutput())
+                thread = threading.Thread(target=app.run, daemon=True)
+                thread.start()
+                pipe.send_text("Video 25\r\x11")
+                thread.join(3)
+            self.assertFalse(thread.is_alive())
+            self.assertEqual(prepared.state.queue, ["id25"])
+
+    def test_theme_falls_back_and_prefixes_color_names(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            path = Path(raw) / "config.toml"
+            path.write_text(
+                '[colors]\nstatus_done = "ansigreen"\nstatus_failed = "ansibrightwhite"\nunknown = "nope"\n',
+                encoding="utf-8",
+            )
+            colors = load_colors(path)
+            self.assertEqual(colors["status_done"], "ansigreen")
+            self.assertEqual(colors["status_failed"], "ansired")
+            self.assertEqual(style_token("ansigreen"), "fg:ansigreen")
+            self.assertEqual(load_colors(Path(raw) / "missing.toml")["status_queued"], "ansiyellow")
+            self.assertEqual(load_colors(Path(raw) / "missing.toml")["row_mark"], "ansiyellow")
+            self.assertEqual(load_colors(Path(raw) / "missing.toml")["row_number"], "#888888")
+            self.assertEqual(load_colors(Path(raw) / "missing.toml")["row_undated"], "ansimagenta")
+            self.assertEqual(load_colors(Path(raw) / "missing.toml")["source_header"], "ansiyellow")
+            self.assertEqual(load_colors(Path(raw) / "missing.toml")["source_active"], "ansiyellow")
+            self.assertEqual(load_colors(Path(raw) / "missing.toml")["source_open"], "ansigreen")
+            self.assertEqual(load_colors(Path(raw) / "missing.toml")["source_quit"], "ansidarkgray")
+            self.assertEqual(parse_duration("5m"), 300)
+            self.assertEqual(parse_duration("2h"), 7200)
+            self.assertEqual(parse_duration(12), 12)
+            path.write_text("[download]\npause_between = \"30s\"\ngroup_size = 4\n", encoding="utf-8")
+            settings = load_download_settings(path)
+            self.assertEqual(settings.pause_between, 30)
+            self.assertEqual(settings.group_size, 4)
+            self.assertEqual(settings.stop_after_failures, 3)
+            path.write_text('[screen]\nmessage_seconds = "2s"\n', encoding="utf-8")
+            self.assertEqual(load_screen_settings(path).message_seconds, 2)
+            self.assertEqual(load_catalog_sort(Path(raw) / "missing.toml"), "desc")
+            path.write_text('[catalog]\nsort = "asc"\n', encoding="utf-8")
+            self.assertEqual(load_catalog_sort(path), "asc")
+            path.write_text('[catalog]\nsort = "sideways"\n', encoding="utf-8")
+            self.assertEqual(load_catalog_sort(path), "desc")
+            self.assertEqual(load_screen_settings(Path(raw) / "missing.toml").message_seconds, 10)
+
+    def test_notice_is_a_badge_and_then_disappears(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            source = root / "show.json"
+            source.write_text("[]", encoding="utf-8")
+            screen = _Screen(prepare(source, root / "downloads"))
+            screen.show_message("Stopped after 3 failures in a row", "error", seconds=0)
+            self.assertEqual(
+                screen.message_line(),
+                [
+                    ("class:message_error", " ERROR "),
+                    ("class:message_text", "  Stopped after 3 failures in a row"),
+                ],
+            )
+            screen.show_message("Queue finished", "done", seconds=0.05)
+            self.assertEqual(screen.message_line()[0], ("class:message_done", " DONE "))
+            screen.show_message("Stopped", "info", seconds=0.05)
+            time.sleep(0.3)
+            self.assertEqual(screen.message, "")
+
+    def test_config_paths_fall_back_when_missing_and_flags_win(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            catalog = root / "clips.json"
+            catalog.write_text("[]", encoding="utf-8")
+            data_dir = root / "catalogs"
+            data_dir.mkdir()
+            output = root / "videos"
+            output.mkdir()
+            missing_output = root / "absent"
+            config = root / "config.toml"
+
+            config.write_text(
+                f'[paths]\ninput = "{catalog}"\noutput = "{output}"\n',
+                encoding="utf-8",
+            )
+            source, data, out = resolve_locations(None, None, config_path=config)
+            self.assertEqual(source, catalog)
+            self.assertEqual(data, Path("data"))
+            self.assertEqual(out, output)
+
+            config.write_text(
+                f'[paths]\ninput = "{data_dir}"\noutput = "{missing_output}"\n',
+                encoding="utf-8",
+            )
+            source, data, out = resolve_locations(None, None, config_path=config)
+            self.assertIsNone(source)
+            self.assertEqual(data, data_dir)
+            self.assertEqual(out, Path("downloads"))
+            self.assertFalse(missing_output.exists())
+
+            config.write_text(
+                '[paths]\ninput = "missing/nope.json"\noutput = ""\n',
+                encoding="utf-8",
+            )
+            source, data, out = resolve_locations(None, None, config_path=config)
+            self.assertIsNone(source)
+            self.assertEqual(data, Path("data"))
+            self.assertEqual(out, Path("downloads"))
+            self.assertEqual(load_paths(config), (Path("missing/nope.json"), None))
+
+            chosen = root / "forced"
+            source, _data, out = resolve_locations(catalog, chosen, config_path=config)
+            self.assertEqual(source, catalog)
+            self.assertEqual(out, chosen)
+
+
+if __name__ == "__main__":
+    unittest.main()

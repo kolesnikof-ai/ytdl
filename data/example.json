@@ -1,0 +1,17 @@
+{
+  "sort": "desc",
+  "from": "",
+  "to": "",
+  "videos": [
+    {
+      "id": "acASMkG_LvQ",
+      "published": "2026-06-08",
+      "title": "Example title"
+    },
+    {
+      "id": "xDKBqUywrL4",
+      "published": null,
+      "title": "Example without a date"
+    }
+  ]
+}
