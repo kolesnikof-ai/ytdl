@@ -7,7 +7,7 @@ from pathlib import Path
 
 from ytdl.library import acquire_lock, release_lock
 from ytdl.runner import build_argv, classify_error, human_error, is_bot_check, request_stop, run_queue, _read_output
-from ytdl.theme import DownloadSettings
+from ytdl.theme import ContentSettings, DownloadSettings
 from ytdl.state import Item, empty_state
 
 
@@ -31,6 +31,11 @@ class FakeProcess:
         self._code = -15
 
 
+def _ready(out: Path, video_id: str) -> None:
+    (out / f"{video_id}.mp4").write_bytes(b"x")
+    (out / f"{video_id}.info.json").write_text("{}", encoding="utf-8")
+
+
 def item(video_id: str, n: int = 1) -> Item:
     return Item(id=video_id, n=n, title=f"Title {video_id}", status="queued")
 
@@ -46,13 +51,14 @@ class RunnerTests(unittest.TestCase):
                 "bv*+ba/b",
                 "--merge-output-format",
                 "mp4",
-                "--embed-thumbnail",
                 "--write-subs",
                 "--write-auto-subs",
                 "--sub-langs",
                 "ru",
                 "--convert-subs",
                 "srt",
+                "--embed-thumbnail",
+                "--write-info-json",
                 "-o",
                 str(out / "%(id)s.%(ext)s"),
                 "--continue",
@@ -65,6 +71,34 @@ class RunnerTests(unittest.TestCase):
                 "abc",
             ],
         )
+
+    def test_build_argv_follows_the_content_profile(self) -> None:
+        out = Path("/videos/show")
+        height = build_argv("abc", out, ContentSettings("1080", "best", None, False))
+        self.assertEqual(height[height.index("-f") + 1], "bv*[height<=1080]+ba/b[height<=1080]")
+        self.assertNotIn("--write-subs", height)
+        self.assertNotIn("--write-info-json", height)
+
+        preferred = build_argv("abc", out, ContentSettings("best", "m4a", "ru", False))
+        self.assertEqual(preferred[preferred.index("-f") + 1], "bv*+ba[ext=m4a]/bv*+ba/b")
+
+        mute = build_argv("abc", out, ContentSettings("480", None, None, False))
+        self.assertEqual(mute[mute.index("-f") + 1], "bv*[height<=480]")
+        self.assertNotIn("-x", mute)
+
+        audio = build_argv("abc", out, ContentSettings(None, "opus", "en", True))
+        self.assertEqual(audio[audio.index("-f") + 1], "ba/b")
+        self.assertIn("-x", audio)
+        self.assertEqual(audio[audio.index("--audio-format") + 1], "opus")
+        self.assertEqual(audio[audio.index("--sub-langs") + 1], "en")
+        self.assertIn("--embed-thumbnail", audio)
+        self.assertIn("--write-info-json", audio)
+
+        notes = build_argv("abc", out, ContentSettings(None, None, "ru,en", True))
+        self.assertIn("--skip-download", notes)
+        self.assertIn("--write-thumbnail", notes)
+        self.assertNotIn("--embed-thumbnail", notes)
+        self.assertEqual(notes[notes.index("--sub-langs") + 1], "ru,en")
 
     def test_classify_permanent_and_transient_errors(self) -> None:
         self.assertEqual(classify_error("ERROR: Video unavailable"), "permanent")
@@ -100,7 +134,7 @@ class RunnerTests(unittest.TestCase):
                 calls.append(video_id)
                 if video_id == "aaa":
                     return FakeProcess("ERROR: Sign in to confirm you're not a bot\n", 1)
-                (out / f"{video_id}.mp4").write_bytes(b"x")
+                _ready(out, video_id)
                 return FakeProcess("done\n", 0)
 
             state = self._state(["aaa", "bbb"])
@@ -186,7 +220,7 @@ class RunnerTests(unittest.TestCase):
             def popen(argv: list[str], **_kwargs: object) -> FakeProcess:
                 video_id = argv[-1].rsplit("=", 1)[-1]
                 calls.append(video_id)
-                (out / f"{video_id}.mp4").write_bytes(b"x")
+                _ready(out, video_id)
                 return FakeProcess("done\n", 0)
 
             state = self._state(["aaa"])
@@ -211,7 +245,7 @@ class RunnerTests(unittest.TestCase):
 
             def popen(argv: list[str], **_kwargs: object) -> FakeProcess:
                 video_id = argv[-1].rsplit("=", 1)[-1]
-                (out / f"{video_id}.mp4").write_bytes(b"x")
+                _ready(out, video_id)
                 return FakeProcess("done\n", 0)
 
             state = self._state(["aaa", "bbb"])
@@ -313,12 +347,81 @@ class RunnerTests(unittest.TestCase):
             lines: list[str] = []
 
             def popen(_argv: list[str], **_kwargs: object) -> FakeProcess:
-                (out / "aaa.mp4").write_bytes(b"x")
+                _ready(out, "aaa")
                 return FakeProcess("grab\rmerge\n", 0)
 
             state = self._state(["aaa"])
             run_queue(state, out, out / "state.json", popen=popen, on_progress=lines.append)
             self.assertEqual(lines, ["grab", "merge"])
+
+    def test_audio_only_succeeds_without_an_mp4(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            out = Path(raw)
+            profile = ContentSettings(None, "mp3", None, False)
+
+            def popen(argv: list[str], **_kwargs: object) -> FakeProcess:
+                self.assertEqual(argv[argv.index("--audio-format") + 1], "mp3")
+                self.assertNotIn("--merge-output-format", argv)
+                (out / "aaa.mp3").write_bytes(b"x")
+                return FakeProcess("done\n", 0)
+
+            state = self._state(["aaa"])
+            result = run_queue(
+                state,
+                out,
+                out / "state.json",
+                popen=popen,
+                sleep=lambda _seconds: None,
+                content=profile,
+            )
+            self.assertEqual(result, "finished")
+            self.assertEqual(state.items["aaa"].status, "done")
+            self.assertFalse((out / "aaa.mp4").exists())
+
+    def test_missing_product_is_dropped_from_the_archive(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            out = Path(raw)
+            (out / "archive.txt").write_text("youtube aaa\nyoutube bbb\n", encoding="utf-8")
+            seen: list[str] = []
+
+            def popen(_argv: list[str], **_kwargs: object) -> FakeProcess:
+                seen.append((out / "archive.txt").read_text(encoding="utf-8"))
+                _ready(out, "aaa")
+                return FakeProcess("done\n", 0)
+
+            state = self._state(["aaa"])
+            result = run_queue(
+                state,
+                out,
+                out / "state.json",
+                popen=popen,
+                sleep=lambda _seconds: None,
+            )
+            self.assertEqual(result, "finished")
+            self.assertEqual(seen, ["youtube bbb\n"])
+
+    def test_nothing_selected_does_not_start(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            out = Path(raw)
+            calls: list[str] = []
+
+            def popen(argv: list[str], **_kwargs: object) -> FakeProcess:
+                calls.append(argv[-1])
+                return FakeProcess("", 0)
+
+            state = self._state(["aaa"])
+            result = run_queue(
+                state,
+                out,
+                out / "state.json",
+                popen=popen,
+                sleep=lambda _seconds: None,
+                content=ContentSettings(None, None, None, False),
+            )
+            self.assertEqual(result, "unconfigured")
+            self.assertEqual(calls, [])
+            self.assertEqual(state.items["aaa"].status, "queued")
+            self.assertFalse((out / "state.json").exists())
 
     def test_second_lock_is_refused(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
@@ -353,7 +456,7 @@ class RunnerTests(unittest.TestCase):
                 abort_flag.set()
                 return FakeProcess("", 1)
             if success:
-                (out / f"{video_id}.mp4").write_bytes(b"x")
+                _ready(out, video_id)
             if stop_after_first:
                 request_stop(out)
             return FakeProcess("done\n", code)
@@ -381,7 +484,7 @@ class RunnerTests(unittest.TestCase):
 
         def popen(argv: list[str], **_kwargs: object) -> FakeProcess:
             video_id = argv[-1].rsplit("=", 1)[-1]
-            (out / f"{video_id}.mp4").write_bytes(b"x")
+            _ready(out, video_id)
             ready.set()
             return FakeProcess("done\n", 0)
 

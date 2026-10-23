@@ -17,11 +17,13 @@ from ytdl.state import (
     format_counts,
     load_state,
     log_items,
+    artifacts_ready,
     reconcile,
     requeue_failed,
     restore_excluded,
     save_state,
 )
+from ytdl.theme import ContentSettings
 
 
 def video(n: int, video_id: str, title: str = "Title") -> Video:
@@ -53,6 +55,7 @@ class StateTests(unittest.TestCase):
             self.assertEqual(state.items["ccc"].status, "queued")
             self.assertEqual(state.queue[0], "ccc")
             (out / "ccc.mp4").write_bytes(b"video")
+            (out / "ccc.info.json").write_text("{}", encoding="utf-8")
             state.items["ccc"].status = "downloading"
             reconcile(state, videos, out, pid_is_alive=False)
             self.assertEqual(state.items["ccc"].status, "done")
@@ -71,6 +74,7 @@ class StateTests(unittest.TestCase):
             state.items["hide"] = Item(id="hide", n=0, title="", status="excluded")
             state.queue = ["ghost", "keep", "later", "old"]
             (out / "old.mp4").write_bytes(b"video")
+            (out / "old.info.json").write_text("{}", encoding="utf-8")
             self.assertTrue(reconcile(state, videos, out, pid_is_alive=False))
             self.assertEqual(state.queue, ["ghost", "keep", "later"])
             self.assertEqual(state.items["ghost"].status, "queued")
@@ -92,6 +96,37 @@ class StateTests(unittest.TestCase):
             self.assertEqual(state.items["ghost"].n, 2)
             self.assertEqual(state.items["later"].n, 8)
             self.assertEqual(counts(wider, state)["queued"], 3)
+
+    def test_reconcile_accepts_audio_without_mp4(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            out = Path(raw)
+            profile = ContentSettings(None, "m4a", None, False)
+            state = empty_state("show.json")
+            state.items["aaa"] = Item(id="aaa", n=1, title="One", status="done")
+            (out / "aaa.m4a").write_bytes(b"audio")
+            reconcile(state, [video(1, "aaa", "One")], out, pid_is_alive=False, content=profile)
+            self.assertEqual(state.items["aaa"].status, "done")
+            (out / "aaa.m4a").unlink()
+            self.assertTrue(
+                reconcile(state, [video(1, "aaa", "One")], out, pid_is_alive=False, content=profile)
+            )
+            self.assertEqual(state.items["aaa"].status, "pending")
+
+    def test_artifacts_follow_each_selected_part(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            out = Path(raw)
+            subs = ContentSettings(None, None, "ru", False)
+            self.assertFalse(artifacts_ready(out, "aaa", subs))
+            (out / "aaa.ru.srt").write_text("1\n", encoding="utf-8")
+            self.assertTrue(artifacts_ready(out, "aaa", subs))
+            meta = ContentSettings(None, None, None, True)
+            self.assertFalse(artifacts_ready(out, "aaa", meta))
+            (out / "aaa.info.json").write_text("{}", encoding="utf-8")
+            self.assertTrue(artifacts_ready(out, "aaa", meta))
+            both = ContentSettings("best", "best", None, True)
+            self.assertFalse(artifacts_ready(out, "aaa", both))
+            (out / "aaa.mp4").write_bytes(b"x")
+            self.assertTrue(artifacts_ready(out, "aaa", both))
 
     def test_live_pid_keeps_downloading_item(self) -> None:
         with tempfile.TemporaryDirectory() as raw:

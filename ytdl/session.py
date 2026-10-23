@@ -28,7 +28,13 @@ from ytdl.state import (
     restore_excluded,
     save_state,
 )
-from ytdl.theme import load_colors, load_download_settings, load_screen_settings, style_token
+from ytdl.theme import (
+    load_colors,
+    load_content_settings,
+    load_download_settings,
+    load_screen_settings,
+    style_token,
+)
 
 _VIEWS = ("search", "queue", "done", "failed", "excluded")
 _VIEW_TITLES = {
@@ -358,6 +364,9 @@ class _Screen:
         if not has_items:
             self.show_message("Queue is empty", "info")
             return
+        if not load_content_settings().selected:
+            self.show_message("Nothing selected in [content]", "error")
+            return
         missing = missing_tools()
         if missing:
             self.show_message("Not found in PATH: " + ", ".join(missing), "error")
@@ -676,6 +685,8 @@ def _result_message(result: str) -> tuple[str, str]:
     if result == "failures":
         count = load_download_settings().stop_after_failures
         return f"Stopped after {count} failures in a row", "error"
+    if result == "unconfigured":
+        return "Nothing selected in [content]", "error"
     if result == "finished":
         return "Queue finished", "done"
     return "", "info"

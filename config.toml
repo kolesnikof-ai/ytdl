@@ -39,6 +39,12 @@ sort = "ask"
 [screen]
 message_seconds = 10
 
+[content]
+video = "best"
+audio = "best"
+subtitles = "ru"
+metadata = true
+
 [download]
 pause_between = 0
 group_size = 10

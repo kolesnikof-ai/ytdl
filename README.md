@@ -47,7 +47,7 @@ In Command Prompt the same commands work without the `.\` prefix: `.venv\Scripts
 4. On Search, find the videos and press `Enter` to queue them.
 5. Open Queue and press `Ctrl+R`.
 
-A finished file appears at `downloads/<catalog-name>/<id>.mp4`. The catalog name is the JSON file name without the extension.
+With the default `[content]` profile the finished files are `downloads/<catalog-name>/<id>.mp4`, `<id>.info.json`, and, when subtitles exist, `<id>.ru.srt`. The catalog name is the JSON file name without the extension.
 
 ## Where the catalog comes from
 
@@ -139,7 +139,7 @@ On the source picker, Up and Down move the row even though the hint does not lis
 
 A badge, `INFO`, `DONE`, or `ERROR`, and a line of text appear above the hints for a few seconds. `[screen].message_seconds` sets that time. A later action that changes the queue clears the previous message at once.
 
-Typical texts: `Queue is empty`, `Not found in PATH: yt-dlp, ffmpeg`, `Stopping after the current video`, `Aborting the current video`, `Stopped`, `Download aborted`, `Queue finished`, `Stopped after N failures in a row`, `download already running`.
+Typical texts: `Queue is empty`, `Nothing selected in [content]`, `Not found in PATH: yt-dlp, ffmpeg`, `Stopping after the current video`, `Aborting the current video`, `Stopped`, `Download aborted`, `Queue finished`, `Stopped after N failures in a row`, `download already running`.
 
 ### Source picker
 
@@ -200,20 +200,29 @@ The head of the saved queue is downloaded, one video at a time, including videos
 
 While a download runs, the catalog folder holds `pid` and `.lock` with the process id. A second launch of the same catalog gets `download already running`. A dead process does not keep those files: the next start checks whether the pid is alive.
 
-While a video downloads, its status is `downloading`. A successful non-empty `<id>.mp4` moves it to `done` and drops it from the queue. If the previous process died halfway, the next launch treats a finished mp4 as `done` and puts an unfinished video back at the front of the queue.
+While a video downloads, its status is `downloading`. It moves to `done` and leaves the queue when every file `[content]` requires is present and non-empty. The default profile requires `<id>.mp4` and `<id>.info.json`. If the previous process died halfway, the next launch treats a finished set of files as `done` and puts an unfinished video back at the front of the queue.
 
 ### What yt-dlp is called with
 
-For each id:
+`[content]` builds the arguments. The default is the best video and the best audio in one mp4, Russian subtitles, an embedded thumbnail, and `<id>.info.json`:
 
 ```text
-yt-dlp -f bv*+ba/b --merge-output-format mp4 --embed-thumbnail
+yt-dlp -f bv*+ba/b --merge-output-format mp4
   --write-subs --write-auto-subs --sub-langs ru --convert-subs srt
+  --embed-thumbnail --write-info-json
   -o <folder>/%(id)s.%(ext)s --continue --retries 10 --fragment-retries 10
   --download-archive <folder>/archive.txt <id>
 ```
 
-The format is the best video plus the best audio, with a single combined stream as the fallback. The container is mp4, and the thumbnail is embedded. Russian subtitles, both authored and automatic, are written beside the video and converted to `.srt` when yt-dlp finds them. `--continue` resumes a partial file. `archive.txt` is yt-dlp's own journal so a recorded video is not fetched again on a later pass.
+Video and audio together become one mp4. `best` with `best` is `bv*+ba/b`. A number on `video` is a height cap, so `1080` is `bv*[height<=1080]+ba/b[height<=1080]`. `m4a`, `mp3`, and `opus` prefer that audio stream inside the mp4 and fall back to `ba`. No separate audio file is written while video is on. Video alone is `bv*` or `bv*[height<=N]`, in mp4, with no audio. Audio alone is `-f ba/b -x --audio-format best|m4a|mp3|opus`. `best` keeps the original audio container. With video and audio both off, the call uses `--skip-download`, and subtitles and metadata are still requested.
+
+Subtitles, when languages are set, use `--write-subs --write-auto-subs --sub-langs <langs> --convert-subs srt`. A video or audio download still succeeds when yt-dlp finds no subtitles. Subtitles alone count as success only when a non-empty `<id>*.srt` is written.
+
+Metadata writes `<id>.info.json`. With a media file it also embeds the thumbnail. Without a media file it writes the thumbnail next to the other files, and success requires the json. The picture itself is optional.
+
+If every `[content]` key is off, the queue does not start. The screen and the terminal say `Nothing selected in [content]`, and `start` exits with code 2.
+
+`--continue` resumes a partial file. When a required file is missing, that id is removed from `archive.txt` before the call, so a later change of `[content]` can fetch the new product. When the required files are already present, the archive line stays and yt-dlp skips the id.
 
 ### Pauses and stopping
 
@@ -240,6 +249,7 @@ For a catalog `data/example.json` and a root `downloads`:
 ```text
 downloads/example/
   acASMkG_LvQ.mp4
+  acASMkG_LvQ.info.json
   acASMkG_LvQ.ru.srt
   archive.txt
   download.log
@@ -249,7 +259,7 @@ downloads/example/
   stop
 ```
 
-`pid`, `.lock`, and `stop` exist only while they are needed. The mp4 and the subtitles appear as videos finish.
+`pid`, `.lock`, and `stop` exist only while they are needed. The files chosen in `[content]` appear as videos finish.
 
 `download.log` appends `start`, `ok`, `failed`, `pause`, and `stop` lines. A line holds the UTC time, the event, the id, the title, and a short detail. For a pause that detail is the number of seconds. For a stop after a run of failures it is how many failures there were.
 
@@ -281,7 +291,7 @@ Statuses are `pending`, `queued`, `downloading`, `done`, `failed`, and `excluded
 
 An older `state.json` that still has `title`, `url`, or `n` still loads. The next real save keeps only the four progress fields. A title or number change in the catalog does not move `updated_at` and does not rewrite the file until the progress itself changes.
 
-Opening a catalog also checks the disk. `done` without a non-empty mp4 returns to `pending`. `downloading` with a finished mp4 becomes `done`. `downloading` without a file and without a live process returns to the front of the queue.
+Opening a catalog also checks the disk against `[content]`. `done` without the required files returns to `pending`. `downloading` with those files present becomes `done`. `downloading` without them and without a live process returns to the front of the queue. An empty `[content]` profile does not change those statuses.
 
 ## Config
 
@@ -297,6 +307,12 @@ sort = "desc"
 
 [screen]
 message_seconds = 10
+
+[content]
+video = "best"
+audio = "best"
+subtitles = "ru"
+metadata = true
 
 [download]
 pause_between = 0
@@ -347,6 +363,17 @@ source_quit = "ansidarkgray"
 ### screen
 
 `message_seconds` is how long a message stays visible. `0` leaves it until the next action that clears the line itself. The format is the same as a pause: seconds, `30s`, `5m`, `2h`. The default is 10 seconds.
+
+### content
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `video` | `best` | `best`, `1080`, `720`, `480`, or `false` |
+| `audio` | `best` | `best`, `m4a`, `mp3`, `opus`, or `false` |
+| `subtitles` | `ru` | comma-separated language codes, or `false` |
+| `metadata` | `true` | embed the thumbnail and write `<id>.info.json` |
+
+`false` and the string `"false"` turn that part off. A bad value leaves the default for that key. A height may be the number `1080` or the string `"1080"`. Language codes are trimmed, lowercased, and joined without spaces. An empty list or an unknown token leaves `ru`. The video container is always mp4. Subtitles are always srt, including automatic ones.
 
 ### download
 
@@ -427,5 +454,5 @@ ytdl queue clear
 | --- | --- |
 | 0 | the screen closed, the queue finished, a stop was requested, the queue is empty, a run of failures, the source picker was cancelled |
 | 1 | `yt-dlp` or `ffmpeg` is missing, a download of this catalog is already running, or another runtime error |
-| 2 | a bad catalog, no sources, `--source` missing when there are several files, `--limit` below 1, a bad flag |
+| 2 | a bad catalog, no sources, `--source` missing when there are several files, `--limit` below 1, a bad flag, nothing selected in `[content]` |
 | 130 | Ctrl+C in the terminal, or the download was aborted |

@@ -1,5 +1,6 @@
 import io
 import json
+import os
 import tempfile
 import threading
 import time
@@ -17,6 +18,7 @@ from ytdl.state import enqueue, save_state
 from ytdl.theme import (
     load_catalog_sort,
     load_colors,
+    load_content_settings,
     load_download_settings,
     load_paths,
     load_screen_settings,
@@ -193,6 +195,65 @@ class CliTests(unittest.TestCase):
             path.write_text('[catalog]\nsort = "sideways"\n', encoding="utf-8")
             self.assertEqual(load_catalog_sort(path), "desc")
             self.assertEqual(load_screen_settings(Path(raw) / "missing.toml").message_seconds, 10)
+
+    def test_content_settings_fall_back_per_key(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            path = Path(raw) / "config.toml"
+            path.write_text(
+                '[content]\nvideo = "720"\naudio = false\nsubtitles = "EN, ru"\nmetadata = false\n',
+                encoding="utf-8",
+            )
+            settings = load_content_settings(path)
+            self.assertEqual(settings.video, "720")
+            self.assertIsNone(settings.audio)
+            self.assertEqual(settings.subtitles, "en,ru")
+            self.assertFalse(settings.metadata)
+            path.write_text(
+                '[content]\nvideo = "false"\naudio = "nope"\nsubtitles = "ru, ???"\nmetadata = "yes"\n',
+                encoding="utf-8",
+            )
+            settings = load_content_settings(path)
+            self.assertIsNone(settings.video)
+            self.assertEqual(settings.audio, "best")
+            self.assertEqual(settings.subtitles, "ru")
+            self.assertTrue(settings.metadata)
+            path.write_text("[content]\nvideo = 1080\n", encoding="utf-8")
+            self.assertEqual(load_content_settings(path).video, "1080")
+            missing = load_content_settings(Path(raw) / "missing.toml")
+            self.assertEqual(missing.video, "best")
+            self.assertEqual(missing.audio, "best")
+            self.assertEqual(missing.subtitles, "ru")
+            self.assertTrue(missing.metadata)
+            self.assertTrue(missing.selected)
+
+    def test_start_refuses_an_empty_content_profile(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            source = root / "show.json"
+            source.write_text(
+                '[{"id": "aaa", "title": "One", "published": "2024-01-01"}]',
+                encoding="utf-8",
+            )
+            out = root / "downloads"
+            out.mkdir()
+            (root / "config.toml").write_text(
+                "[content]\nvideo = false\naudio = false\nsubtitles = false\nmetadata = false\n",
+                encoding="utf-8",
+            )
+            prepared = prepare(source, out)
+            enqueue(prepared.state, ["aaa"])
+            save_state(prepared.state_path, prepared.state)
+            previous = os.getcwd()
+            os.chdir(root)
+            try:
+                stderr = io.StringIO()
+                with redirect_stderr(stderr):
+                    code = main(["--source", str(source), "--out", str(out), "start"])
+            finally:
+                os.chdir(previous)
+            self.assertEqual(code, 2)
+            self.assertIn("Nothing selected in [content]", stderr.getvalue())
+            self.assertEqual(prepared.state.queue, ["aaa"])
 
     def test_notice_is_a_badge_and_then_disappears(self) -> None:
         with tempfile.TemporaryDirectory() as raw:

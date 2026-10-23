@@ -9,6 +9,7 @@ from pathlib import Path
 
 from ytdl.sources import Video, load_source, order_catalog
 from ytdl.state import State, load_state, reconcile, save_state
+from ytdl.theme import load_content_settings
 
 
 @dataclass
@@ -28,7 +29,7 @@ def prepare(source: Path, out_root: Path, *, sort: str = "desc") -> Prepared:
     path = out_dir / "state.json"
     state = load_state(path, source.name)
     alive = running_pid(out_dir) is not None
-    if reconcile(state, videos, out_dir, pid_is_alive=alive):
+    if reconcile(state, videos, out_dir, pid_is_alive=alive, content=load_content_settings()):
         save_state(path, state)
     return Prepared(
         source=source,

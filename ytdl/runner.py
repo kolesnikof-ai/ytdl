@@ -12,8 +12,8 @@ from collections.abc import Callable
 from pathlib import Path
 
 from ytdl.library import acquire_lock, release_lock
-from ytdl.state import Item, State, mp4_ready, now, save_state
-from ytdl.theme import DownloadSettings, load_download_settings
+from ytdl.state import Item, State, artifacts_ready, now, save_state
+from ytdl.theme import ContentSettings, DownloadSettings, load_content_settings, load_download_settings
 
 TRANSIENT_LIMIT = 3
 _SPLIT = re.compile(r"[\r\n]")
@@ -59,20 +59,17 @@ def missing_tools() -> list[str]:
     return [name for name in ("yt-dlp", "ffmpeg") if shutil.which(name) is None]
 
 
-def build_argv(video_id: str, out_dir: Path) -> list[str]:
+def build_argv(
+    video_id: str,
+    out_dir: Path,
+    content: ContentSettings | None = None,
+) -> list[str]:
+    profile = content if content is not None else ContentSettings()
     return [
         "yt-dlp",
-        "-f",
-        "bv*+ba/b",
-        "--merge-output-format",
-        "mp4",
-        "--embed-thumbnail",
-        "--write-subs",
-        "--write-auto-subs",
-        "--sub-langs",
-        "ru",
-        "--convert-subs",
-        "srt",
+        *_media_args(profile),
+        *_subtitle_args(profile),
+        *_metadata_args(profile),
         "-o",
         str(out_dir / "%(id)s.%(ext)s"),
         "--continue",
@@ -84,6 +81,76 @@ def build_argv(video_id: str, out_dir: Path) -> list[str]:
         str(out_dir / "archive.txt"),
         video_id,
     ]
+
+
+def _media_args(content: ContentSettings) -> list[str]:
+    if content.video and content.audio:
+        return ["-f", _merged_format(content.video, content.audio), "--merge-output-format", "mp4"]
+    if content.video:
+        return ["-f", _video_only_format(content.video), "--merge-output-format", "mp4"]
+    if content.audio:
+        return ["-f", "ba/b", "-x", "--audio-format", content.audio]
+    return ["--skip-download"]
+
+
+def _merged_format(video: str, audio: str) -> str:
+    picture = "bv*" if video == "best" else f"bv*[height<={video}]"
+    cap = "" if video == "best" else f"[height<={video}]"
+    if audio == "best":
+        return f"{picture}+ba/b{cap}"
+    if audio == "m4a":
+        prefer = "ba[ext=m4a]"
+    elif audio == "mp3":
+        prefer = "ba[ext=mp3]"
+    else:
+        prefer = "ba[acodec^=opus]"
+    return f"{picture}+{prefer}/{picture}+ba/b{cap}"
+
+
+def _video_only_format(video: str) -> str:
+    if video == "best":
+        return "bv*"
+    return f"bv*[height<={video}]"
+
+
+def _subtitle_args(content: ContentSettings) -> list[str]:
+    if not content.subtitles:
+        return []
+    return [
+        "--write-subs",
+        "--write-auto-subs",
+        "--sub-langs",
+        content.subtitles,
+        "--convert-subs",
+        "srt",
+    ]
+
+
+def _metadata_args(content: ContentSettings) -> list[str]:
+    if not content.metadata:
+        return []
+    if content.video or content.audio:
+        return ["--embed-thumbnail", "--write-info-json"]
+    return ["--write-thumbnail", "--write-info-json"]
+
+
+def release_archive(out_dir: Path, video_id: str) -> None:
+    """Drop one id from yt-dlp's archive so a missing product can be fetched again."""
+    path = out_dir / "archive.txt"
+    if not path.is_file():
+        return
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return
+    kept = [line for line in lines if line.split()[-1:] != [video_id]]
+    if len(kept) == len(lines):
+        return
+    text = ("\n".join(kept) + "\n") if kept else ""
+    try:
+        path.write_text(text, encoding="utf-8")
+    except OSError:
+        return
 
 
 def is_bot_check(text: str) -> bool:
@@ -182,15 +249,19 @@ def run_queue(
     on_progress: Callable[[str], None] | None = None,
     on_update: Callable[[], None] | None = None,
     settings: DownloadSettings | None = None,
+    content: ContentSettings | None = None,
 ) -> str:
     """Download the queue head until it is empty, limited, stopped, or aborted.
 
-    Returns ``finished``, ``stopped``, ``aborted``, or ``empty``.
+    Returns ``finished``, ``stopped``, ``aborted``, ``empty``, ``failures``, or ``unconfigured``.
     """
     held = lock if lock is not None else threading.RLock()
     slot = process_slot if process_slot is not None else ProcessSlot()
     pause = sleep if sleep is not None else _sleep
     options = settings if settings is not None else load_download_settings()
+    profile = content if content is not None else load_content_settings()
+    if not profile.selected:
+        return "unconfigured"
     out_dir.mkdir(parents=True, exist_ok=True)
     log_file = out_dir / "download.log"
     acquired = False
@@ -225,6 +296,7 @@ def run_queue(
                     state_path,
                     state,
                     held,
+                    profile,
                     abort_event=abort_event,
                     stop_event=stop_event,
                     slot=slot,
@@ -363,6 +435,7 @@ def _download_item(
     state_path: Path,
     state: State,
     lock: threading.RLock,
+    content: ContentSettings,
     *,
     abort_event: threading.Event | None,
     stop_event: threading.Event | None,
@@ -384,8 +457,10 @@ def _download_item(
             save_state(state_path, state)
         _notify(on_update)
         try:
+            if not artifacts_ready(out_dir, item.id, content):
+                release_archive(out_dir, item.id)
             code, output = _run_once(
-                build_argv(item.id, out_dir),
+                build_argv(item.id, out_dir, content),
                 slot=slot,
                 popen=popen,
                 on_progress=on_progress,
@@ -398,7 +473,7 @@ def _download_item(
                 abort_event.set()
             slot.kill()
             return "aborted", output
-        if code == 0 and mp4_ready(out_dir / f"{item.id}.mp4"):
+        if code == 0 and artifacts_ready(out_dir, item.id, content):
             return "ok", output
         if abort_event is not None and abort_event.is_set():
             return "aborted", output

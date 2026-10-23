@@ -12,7 +12,7 @@ from ytdl.library import Prepared, prepare
 from ytdl.runner import ProcessSlot, missing_tools, request_stop, run_queue
 from ytdl.session import choose_source, run_session
 from ytdl.sources import list_sources
-from ytdl.theme import load_catalog_sort, load_paths
+from ytdl.theme import load_catalog_sort, load_content_settings, load_paths
 from ytdl.state import (
     Item,
     clear_queue,
@@ -139,6 +139,9 @@ def _download(prepared: Prepared, limit: int | None) -> int:
         if not prepared.state.queue:
             print("Queue is empty")
             return 0
+    if not load_content_settings().selected:
+        print("Nothing selected in [content]", file=sys.stderr)
+        return 2
     missing = missing_tools()
     if missing:
         print("Not found in PATH: " + ", ".join(missing), file=sys.stderr)
@@ -179,6 +182,9 @@ def _download(prepared: Prepared, limit: int | None) -> int:
     if result == "failures":
         print("Stopped after 3 failures in a row")
         return 0
+    if result == "unconfigured":
+        print("Nothing selected in [content]", file=sys.stderr)
+        return 2
     print("Queue finished")
     return 0
 

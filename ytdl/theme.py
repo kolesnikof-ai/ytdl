@@ -1,7 +1,8 @@
-"""Screen colors and catalog paths, loaded from config.toml."""
+"""Screen colors, catalog paths, and download content, loaded from config.toml."""
 
 from __future__ import annotations
 
+import re
 import tomllib
 from pathlib import Path
 
@@ -85,6 +86,54 @@ def load_screen_settings(path: Path | None = None) -> ScreenSettings:
     return settings
 
 
+class ContentSettings:
+    """What one queue item should fetch.
+
+    ``None`` for video, audio, or subtitles means that part is off.
+    """
+
+    def __init__(
+        self,
+        video: str | None = "best",
+        audio: str | None = "best",
+        subtitles: str | None = "ru",
+        metadata: bool = True,
+    ) -> None:
+        self.video = video
+        self.audio = audio
+        self.subtitles = subtitles
+        self.metadata = metadata
+
+    @property
+    def selected(self) -> bool:
+        return bool(self.video or self.audio or self.subtitles or self.metadata)
+
+
+_VIDEO_CHOICES = {"best", "1080", "720", "480"}
+_AUDIO_CHOICES = {"best", "m4a", "mp3", "opus"}
+_LANG = re.compile(r"^[a-z][a-z0-9-]*$")
+
+
+def load_content_settings(path: Path | None = None) -> ContentSettings:
+    settings = ContentSettings()
+    section = _read_config(path).get("content")
+    if not isinstance(section, dict):
+        return settings
+    video = _choice(section.get("video"), _VIDEO_CHOICES)
+    audio = _choice(section.get("audio"), _AUDIO_CHOICES)
+    subtitles = _subtitle_choice(section.get("subtitles"))
+    metadata = _metadata_choice(section.get("metadata"))
+    if video is not None:
+        settings.video = video[1]
+    if audio is not None:
+        settings.audio = audio[1]
+    if subtitles is not None:
+        settings.subtitles = subtitles[1]
+    if metadata is not None:
+        settings.metadata = metadata
+    return settings
+
+
 def load_download_settings(path: Path | None = None) -> DownloadSettings:
     settings = DownloadSettings()
     section = _read_config(path).get("download")
@@ -162,6 +211,50 @@ def _read_config(path: Path | None) -> dict[str, object]:
     except (OSError, tomllib.TOMLDecodeError):
         return {}
     return payload if isinstance(payload, dict) else {}
+
+
+def _off(value: object) -> bool:
+    if value is False:
+        return True
+    return isinstance(value, str) and value.strip().lower() == "false"
+
+
+def _choice(value: object, allowed: set[str]) -> tuple[bool, str | None] | None:
+    """Return ``(applied, value)``, or ``None`` when the key should stay at its default."""
+    if _off(value):
+        return True, None
+    token = ""
+    if isinstance(value, str):
+        token = value.strip().lower()
+    elif isinstance(value, int) and not isinstance(value, bool):
+        token = str(value)
+    if token in allowed:
+        return True, token
+    return None
+
+
+def _subtitle_choice(value: object) -> tuple[bool, str | None] | None:
+    if _off(value):
+        return True, None
+    if not isinstance(value, str):
+        return None
+    parts = [part.strip().lower() for part in value.split(",")]
+    parts = [part for part in parts if part]
+    if not parts or any(_LANG.fullmatch(part) is None for part in parts):
+        return None
+    return True, ",".join(parts)
+
+
+def _metadata_choice(value: object) -> bool | None:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        token = value.strip().lower()
+        if token == "true":
+            return True
+        if token == "false":
+            return False
+    return None
 
 
 def _optional_path(value: object) -> Path | None:

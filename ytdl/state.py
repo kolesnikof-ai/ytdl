@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from ytdl.sources import Video
+from ytdl.theme import ContentSettings
 
 STATUSES = ("pending", "queued", "downloading", "done", "failed", "excluded")
 
@@ -122,13 +123,21 @@ def save_state(path: Path, state: State) -> None:
     os.replace(temporary, path)
 
 
-def reconcile(state: State, videos: list[Video], out_dir: Path, *, pid_is_alive: bool) -> bool:
-    """Align stored rows with the catalog and with mp4 files on disk.
+def reconcile(
+    state: State,
+    videos: list[Video],
+    out_dir: Path,
+    *,
+    pid_is_alive: bool,
+    content: ContentSettings | None = None,
+) -> bool:
+    """Align stored rows with the catalog and with the files [content] expects.
 
     The queue is the list the user built. A date filter does not remove
     those ids. Rows outside the current catalog keep their status and
     their place, and show again when the catalog includes them.
     """
+    profile = content if content is not None else ContentSettings()
     changed = False
     for video in videos:
         current = state.items.get(video.id)
@@ -149,23 +158,24 @@ def reconcile(state: State, videos: list[Video], out_dir: Path, *, pid_is_alive:
         state.queue = queue
         changed = True
 
-    for item in list(state.items.values()):
-        has_file = mp4_ready(out_dir / f"{item.id}.mp4")
-        if item.status == "done" and not has_file:
-            _set_status(item, "pending")
-            item.error = None
-            changed = True
-            changed = _drop(state, item.id) or changed
-        elif item.status == "downloading" and has_file:
-            _set_status(item, "done")
-            item.error = None
-            changed = True
-            changed = _drop(state, item.id) or changed
-        elif item.status == "downloading" and not has_file and not pid_is_alive:
-            _set_status(item, "queued")
-            changed = True
-            _drop(state, item.id)
-            state.queue.insert(0, item.id)
+    if profile.selected:
+        for item in list(state.items.values()):
+            has_file = artifacts_ready(out_dir, item.id, profile)
+            if item.status == "done" and not has_file:
+                _set_status(item, "pending")
+                item.error = None
+                changed = True
+                changed = _drop(state, item.id) or changed
+            elif item.status == "downloading" and has_file:
+                _set_status(item, "done")
+                item.error = None
+                changed = True
+                changed = _drop(state, item.id) or changed
+            elif item.status == "downloading" and not has_file and not pid_is_alive:
+                _set_status(item, "queued")
+                changed = True
+                _drop(state, item.id)
+                state.queue.insert(0, item.id)
 
     for video_id in list(state.queue):
         item = state.items.get(video_id)
@@ -379,7 +389,47 @@ def _deduped_known(state: State) -> list[str]:
     return queue
 
 
-def mp4_ready(path: Path) -> bool:
+_AUDIO_EXTS = {"m4a", "webm", "opus", "ogg", "mp3", "aac", "flac", "wav", "mka"}
+
+
+def artifacts_ready(out_dir: Path, video_id: str, content: ContentSettings) -> bool:
+    """True when every required product for this content profile is on disk."""
+    if not content.selected:
+        return False
+    if content.video or content.audio:
+        if not _media_ready(out_dir, video_id, content):
+            return False
+        if content.metadata and not _nonempty(out_dir / f"{video_id}.info.json"):
+            return False
+        return True
+    if content.metadata:
+        return _nonempty(out_dir / f"{video_id}.info.json")
+    return _subtitle_ready(out_dir, video_id)
+
+
+def _media_ready(out_dir: Path, video_id: str, content: ContentSettings) -> bool:
+    if content.video:
+        return _nonempty(out_dir / f"{video_id}.mp4")
+    if content.audio in {"m4a", "mp3", "opus"}:
+        return _nonempty(out_dir / f"{video_id}.{content.audio}")
+    return any(_nonempty(out_dir / f"{video_id}.{ext}") for ext in _AUDIO_EXTS)
+
+
+def _subtitle_ready(out_dir: Path, video_id: str) -> bool:
+    if not out_dir.is_dir():
+        return False
+    prefix = f"{video_id}."
+    try:
+        names = [path.name for path in out_dir.iterdir()]
+    except OSError:
+        return False
+    return any(
+        name.startswith(prefix) and name.endswith(".srt") and _nonempty(out_dir / name)
+        for name in names
+    )
+
+
+def _nonempty(path: Path) -> bool:
     try:
         return path.is_file() and path.stat().st_size > 0
     except OSError:
