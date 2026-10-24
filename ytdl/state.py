@@ -404,7 +404,7 @@ def artifacts_ready(out_dir: Path, video_id: str, content: ContentSettings) -> b
         return True
     if content.metadata:
         return _nonempty(out_dir / f"{video_id}.info.json")
-    return _subtitle_ready(out_dir, video_id)
+    return _subtitle_ready(out_dir, video_id, content)
 
 
 def _media_ready(out_dir: Path, video_id: str, content: ContentSettings) -> bool:
@@ -415,18 +415,12 @@ def _media_ready(out_dir: Path, video_id: str, content: ContentSettings) -> bool
     return any(_nonempty(out_dir / f"{video_id}.{ext}") for ext in _AUDIO_EXTS)
 
 
-def _subtitle_ready(out_dir: Path, video_id: str) -> bool:
-    if not out_dir.is_dir():
+def _subtitle_ready(out_dir: Path, video_id: str, content: ContentSettings) -> bool:
+    """True when a requested language has a non-empty ``<id>.<lang>.srt``."""
+    if not content.subtitles:
         return False
-    prefix = f"{video_id}."
-    try:
-        names = [path.name for path in out_dir.iterdir()]
-    except OSError:
-        return False
-    return any(
-        name.startswith(prefix) and name.endswith(".srt") and _nonempty(out_dir / name)
-        for name in names
-    )
+    langs = [part.strip().lower() for part in content.subtitles.split(",") if part.strip()]
+    return any(_nonempty(out_dir / f"{video_id}.{lang}.srt") for lang in langs)
 
 
 def _nonempty(path: Path) -> bool:
