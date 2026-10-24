@@ -55,6 +55,7 @@ class StateTests(unittest.TestCase):
             self.assertEqual(state.items["ccc"].status, "queued")
             self.assertEqual(state.queue[0], "ccc")
             (out / "ccc.mp4").write_bytes(b"video")
+            (out / "ccc.m4a").write_bytes(b"audio")
             (out / "ccc.info.json").write_text("{}", encoding="utf-8")
             state.items["ccc"].status = "downloading"
             reconcile(state, videos, out, pid_is_alive=False)
@@ -74,6 +75,7 @@ class StateTests(unittest.TestCase):
             state.items["hide"] = Item(id="hide", n=0, title="", status="excluded")
             state.queue = ["ghost", "keep", "later", "old"]
             (out / "old.mp4").write_bytes(b"video")
+            (out / "old.m4a").write_bytes(b"audio")
             (out / "old.info.json").write_text("{}", encoding="utf-8")
             self.assertTrue(reconcile(state, videos, out, pid_is_alive=False))
             self.assertEqual(state.queue, ["ghost", "keep", "later"])
@@ -133,10 +135,14 @@ class StateTests(unittest.TestCase):
             self.assertFalse(artifacts_ready(out, "aaa", meta))
             (out / "aaa.info.json").write_text("{}", encoding="utf-8")
             self.assertTrue(artifacts_ready(out, "aaa", meta))
-            both = ContentSettings("best", "best", None, True)
+            both = ContentSettings("best", "origin", None, True)
             self.assertFalse(artifacts_ready(out, "aaa", both))
             (out / "aaa.mp4").write_bytes(b"x")
+            self.assertFalse(artifacts_ready(out, "aaa", both))
+            (out / "aaa.m4a").write_bytes(b"x")
             self.assertTrue(artifacts_ready(out, "aaa", both))
+            video_only = ContentSettings("720", None, None, False)
+            self.assertTrue(artifacts_ready(out, "aaa", video_only))
 
     def test_live_pid_keeps_downloading_item(self) -> None:
         with tempfile.TemporaryDirectory() as raw:

@@ -85,32 +85,32 @@ def build_argv(
 
 def _media_args(content: ContentSettings) -> list[str]:
     if content.video and content.audio:
-        return ["-f", _merged_format(content.video, content.audio), "--merge-output-format", "mp4"]
+        return [
+            "-f",
+            _video_format(content.video),
+            "--merge-output-format",
+            "mp4",
+            *_extract_args(content.audio),
+            "--keep-video",
+        ]
     if content.video:
-        return ["-f", _video_only_format(content.video), "--merge-output-format", "mp4"]
+        return ["-f", _video_format(content.video), "--merge-output-format", "mp4"]
     if content.audio:
-        return ["-f", "ba/b", "-x", "--audio-format", content.audio]
+        return ["-f", "ba/b", *_extract_args(content.audio)]
     return ["--skip-download"]
 
 
-def _merged_format(video: str, audio: str) -> str:
-    picture = "bv*" if video == "best" else f"bv*[height<={video}]"
-    cap = "" if video == "best" else f"[height<={video}]"
-    if audio == "best":
-        return f"{picture}+ba/b{cap}"
-    if audio == "m4a":
-        prefer = "ba[ext=m4a]"
-    elif audio == "mp3":
-        prefer = "ba[ext=mp3]"
-    else:
-        prefer = "ba[acodec^=opus]"
-    return f"{picture}+{prefer}/{picture}+ba/b{cap}"
-
-
-def _video_only_format(video: str) -> str:
+def _video_format(video: str) -> str:
+    """Best picture at the chosen height, with the audio that belongs to it."""
     if video == "best":
-        return "bv*"
-    return f"bv*[height<={video}]"
+        return "bv*+ba/b"
+    return f"bv*[height<={video}]+ba/b[height<={video}]"
+
+
+def _extract_args(audio: str) -> list[str]:
+    """Best audio in the requested container. ``origin`` is left unconverted."""
+    container = "best" if audio == "origin" else audio
+    return ["-x", "--audio-format", container]
 
 
 def _subtitle_args(content: ContentSettings) -> list[str]:

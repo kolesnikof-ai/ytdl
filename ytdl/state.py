@@ -408,10 +408,16 @@ def artifacts_ready(out_dir: Path, video_id: str, content: ContentSettings) -> b
 
 
 def _media_ready(out_dir: Path, video_id: str, content: ContentSettings) -> bool:
-    if content.video:
-        return _nonempty(out_dir / f"{video_id}.mp4")
-    if content.audio in {"m4a", "mp3", "opus"}:
-        return _nonempty(out_dir / f"{video_id}.{content.audio}")
+    if content.video and not _nonempty(out_dir / f"{video_id}.mp4"):
+        return False
+    if content.audio and not _audio_ready(out_dir, video_id, content.audio):
+        return False
+    return bool(content.video or content.audio)
+
+
+def _audio_ready(out_dir: Path, video_id: str, audio: str) -> bool:
+    if audio in {"m4a", "mp3", "opus"}:
+        return _nonempty(out_dir / f"{video_id}.{audio}")
     return any(_nonempty(out_dir / f"{video_id}.{ext}") for ext in _AUDIO_EXTS)
 
 

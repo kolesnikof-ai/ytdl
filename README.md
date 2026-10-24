@@ -47,7 +47,7 @@ In Command Prompt the same commands work without the `.\` prefix: `.venv\Scripts
 4. On Search, find the videos and press `Enter` to queue them.
 5. Open Queue and press `Ctrl+R`.
 
-With the default `[content]` profile the finished files are `downloads/<catalog-name>/<id>.mp4`, `<id>.info.json`, and, when subtitles exist, `<id>.ru.srt`. The catalog name is the JSON file name without the extension.
+With the default `[content]` profile the finished files are `downloads/<catalog-name>/<id>.mp4`, a separate best-audio file in its original container, `<id>.info.json`, and, when subtitles exist, `<id>.ru.srt`. The catalog name is the JSON file name without the extension.
 
 ## Where the catalog comes from
 
@@ -200,21 +200,24 @@ The head of the saved queue is downloaded, one video at a time, including videos
 
 While a download runs, the catalog folder holds `pid` and `.lock` with the process id. A second launch of the same catalog gets `download already running`. A dead process does not keep those files: the next start checks whether the pid is alive.
 
-While a video downloads, its status is `downloading`. It moves to `done` and leaves the queue when every file `[content]` requires is present and non-empty. The default profile requires `<id>.mp4` and `<id>.info.json`. If the previous process died halfway, the next launch treats a finished set of files as `done` and puts an unfinished video back at the front of the queue.
+While a video downloads, its status is `downloading`. It moves to `done` and leaves the queue when every file `[content]` requires is present and non-empty. The default profile requires `<id>.mp4`, a separate audio file, and `<id>.info.json`. If the previous process died halfway, the next launch treats a finished set of files as `done` and puts an unfinished video back at the front of the queue.
 
 ### What yt-dlp is called with
 
-`[content]` builds the arguments. The default is the best video and the best audio in one mp4, Russian subtitles, an embedded thumbnail, and `<id>.info.json`:
+`[content]` builds the arguments. The default is an mp4 of the best video with its audio, a separate best-audio file in the original container, Russian subtitles, an embedded thumbnail, and `<id>.info.json`:
 
 ```text
 yt-dlp -f bv*+ba/b --merge-output-format mp4
+  -x --audio-format best --keep-video
   --write-subs --write-auto-subs --sub-langs ru --convert-subs srt
   --embed-thumbnail --write-info-json
   -o <folder>/%(id)s.%(ext)s --continue --retries 10 --fragment-retries 10
   --download-archive <folder>/archive.txt <id>
 ```
 
-Video and audio together become one mp4. `best` with `best` is `bv*+ba/b`. A number on `video` is a height cap, so `1080` is `bv*[height<=1080]+ba/b[height<=1080]`. `m4a`, `mp3`, and `opus` prefer that audio stream inside the mp4 and fall back to `ba`. No separate audio file is written while video is on. Video alone is `bv*` or `bv*[height<=N]`, in mp4, with no audio. Audio alone is `-f ba/b -x --audio-format best|m4a|mp3|opus`. `best` keeps the original audio container. With video and audio both off, the call uses `--skip-download`, and subtitles and metadata are still requested.
+`video` writes `<id>.mp4` and always includes audio, except when it is `false`. `best` is `bv*+ba/b`. A number is a height cap, so `1080` is `bv*[height<=1080]+ba/b[height<=1080]`. The soundtrack in that file follows the chosen video quality.
+
+`audio` writes a separate file of the best audio and only chooses the container. `origin` leaves the original container (`--audio-format best`). `m4a`, `mp3`, and `opus` convert to that container. `false` writes no separate audio file. When video and audio are both on, the same call adds `-x --audio-format <container> --keep-video`, so the mp4 stays. Audio alone is `-f ba/b -x --audio-format best|m4a|mp3|opus`. With video and audio both off, the call uses `--skip-download`, and subtitles and metadata are still requested. An unknown audio value, including the old `best`, leaves `origin`.
 
 Subtitles, when languages are set, use `--write-subs --write-auto-subs --sub-langs <langs> --convert-subs srt`. A video or audio download still succeeds when yt-dlp finds no subtitles. Subtitles alone count as success only when a non-empty `<id>*.srt` is written.
 
@@ -249,6 +252,7 @@ For a catalog `data/example.json` and a root `downloads`:
 ```text
 downloads/example/
   acASMkG_LvQ.mp4
+  acASMkG_LvQ.m4a
   acASMkG_LvQ.info.json
   acASMkG_LvQ.ru.srt
   archive.txt
@@ -310,7 +314,7 @@ message_seconds = 10
 
 [content]
 video = "best"
-audio = "best"
+audio = "origin"
 subtitles = "ru"
 metadata = true
 
@@ -369,11 +373,11 @@ source_quit = "ansidarkgray"
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `video` | `best` | `best`, `1080`, `720`, `480`, or `false` |
-| `audio` | `best` | `best`, `m4a`, `mp3`, `opus`, or `false` |
+| `audio` | `origin` | `origin`, `m4a`, `mp3`, `opus`, or `false`. Best audio, container only |
 | `subtitles` | `ru` | comma-separated language codes, or `false` |
 | `metadata` | `true` | embed the thumbnail and write `<id>.info.json` |
 
-`false` and the string `"false"` turn that part off. A bad value leaves the default for that key. A height may be the number `1080` or the string `"1080"`. Language codes are trimmed, lowercased, and joined without spaces. An empty list or an unknown token leaves `ru`. The video container is always mp4. Subtitles are always srt, including automatic ones.
+`false` and the string `"false"` turn that part off. A bad value leaves the default for that key. A height may be the number `1080` or the string `"1080"`. Language codes are trimmed, lowercased, and joined without spaces. An empty list or an unknown token leaves `ru`. The video container is always mp4, and that file includes audio whenever video is on. `audio` does not change that soundtrack: it adds a separate best-audio file and chooses only its container. `origin` keeps the original container. Subtitles are always srt, including automatic ones.
 
 ### download
 

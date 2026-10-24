@@ -33,6 +33,7 @@ class FakeProcess:
 
 def _ready(out: Path, video_id: str) -> None:
     (out / f"{video_id}.mp4").write_bytes(b"x")
+    (out / f"{video_id}.m4a").write_bytes(b"x")
     (out / f"{video_id}.info.json").write_text("{}", encoding="utf-8")
 
 
@@ -51,6 +52,10 @@ class RunnerTests(unittest.TestCase):
                 "bv*+ba/b",
                 "--merge-output-format",
                 "mp4",
+                "-x",
+                "--audio-format",
+                "best",
+                "--keep-video",
                 "--write-subs",
                 "--write-auto-subs",
                 "--sub-langs",
@@ -74,17 +79,26 @@ class RunnerTests(unittest.TestCase):
 
     def test_build_argv_follows_the_content_profile(self) -> None:
         out = Path("/videos/show")
-        height = build_argv("abc", out, ContentSettings("1080", "best", None, False))
+        height = build_argv("abc", out, ContentSettings("1080", None, None, False))
         self.assertEqual(height[height.index("-f") + 1], "bv*[height<=1080]+ba/b[height<=1080]")
+        self.assertNotIn("-x", height)
         self.assertNotIn("--write-subs", height)
         self.assertNotIn("--write-info-json", height)
 
-        preferred = build_argv("abc", out, ContentSettings("best", "m4a", "ru", False))
-        self.assertEqual(preferred[preferred.index("-f") + 1], "bv*+ba[ext=m4a]/bv*+ba/b")
+        both = build_argv("abc", out, ContentSettings("best", "mp3", "ru", False))
+        self.assertEqual(both[both.index("-f") + 1], "bv*+ba/b")
+        self.assertEqual(both[both.index("--audio-format") + 1], "mp3")
+        self.assertIn("--keep-video", both)
 
-        mute = build_argv("abc", out, ContentSettings("480", None, None, False))
-        self.assertEqual(mute[mute.index("-f") + 1], "bv*[height<=480]")
-        self.assertNotIn("-x", mute)
+        limited = build_argv("abc", out, ContentSettings("480", None, None, False))
+        self.assertEqual(limited[limited.index("-f") + 1], "bv*[height<=480]+ba/b[height<=480]")
+        self.assertNotIn("-x", limited)
+
+        origin = build_argv("abc", out, ContentSettings(None, "origin", None, False))
+        self.assertEqual(origin[origin.index("-f") + 1], "ba/b")
+        self.assertEqual(origin[origin.index("--audio-format") + 1], "best")
+        self.assertNotIn("--keep-video", origin)
+        self.assertNotIn("--merge-output-format", origin)
 
         audio = build_argv("abc", out, ContentSettings(None, "opus", "en", True))
         self.assertEqual(audio[audio.index("-f") + 1], "ba/b")

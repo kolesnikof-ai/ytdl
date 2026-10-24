@@ -214,17 +214,19 @@ class CliTests(unittest.TestCase):
             )
             settings = load_content_settings(path)
             self.assertIsNone(settings.video)
-            self.assertEqual(settings.audio, "best")
+            self.assertEqual(settings.audio, "origin")
             self.assertEqual(settings.subtitles, "ru")
             self.assertTrue(settings.metadata)
             path.write_text("[content]\nvideo = 1080\n", encoding="utf-8")
             self.assertEqual(load_content_settings(path).video, "1080")
             missing = load_content_settings(Path(raw) / "missing.toml")
             self.assertEqual(missing.video, "best")
-            self.assertEqual(missing.audio, "best")
+            self.assertEqual(missing.audio, "origin")
             self.assertEqual(missing.subtitles, "ru")
             self.assertTrue(missing.metadata)
             self.assertTrue(missing.selected)
+            path.write_text('[content]\naudio = "best"\n', encoding="utf-8")
+            self.assertEqual(load_content_settings(path).audio, "origin")
 
     def test_start_refuses_an_empty_content_profile(self) -> None:
         with tempfile.TemporaryDirectory() as raw:

@@ -41,7 +41,7 @@ message_seconds = 10
 
 [content]
 video = "best"
-audio = "best"
+audio = "origin"
 subtitles = "ru"
 metadata = true
 

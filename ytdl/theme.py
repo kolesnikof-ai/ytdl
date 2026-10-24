@@ -95,7 +95,7 @@ class ContentSettings:
     def __init__(
         self,
         video: str | None = "best",
-        audio: str | None = "best",
+        audio: str | None = "origin",
         subtitles: str | None = "ru",
         metadata: bool = True,
     ) -> None:
@@ -110,7 +110,7 @@ class ContentSettings:
 
 
 _VIDEO_CHOICES = {"best", "1080", "720", "480"}
-_AUDIO_CHOICES = {"best", "m4a", "mp3", "opus"}
+_AUDIO_CHOICES = {"origin", "m4a", "mp3", "opus"}
 _LANG = re.compile(r"^[a-z][a-z0-9-]*$")
 
 
