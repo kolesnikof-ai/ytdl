@@ -15,14 +15,25 @@ _AT = re.compile(r"\bat\s+(?P<speed>\S+)")
 _ETA = re.compile(r"\bETA\s+(?P<eta>\S+)")
 _IN = re.compile(r"\bin\s+(?P<elapsed>\d+:\d+(?::\d+)?)")
 _AMOUNT = re.compile(r"^(?P<num>\d+(?:\.\d+)?)(?P<unit>(?:[KMGTPEZY]i)?B)(?P<rate>/s)?$")
+_CLOCK = re.compile(r"^\d{2}:\d{2}:\d{2}$")
+_SIZE_EMPTY = "   --.--  --"
+_ETA_EMPTY = "--:--:--"
+_SPEED_EMPTY = "  --.--  --/s"
+
+
+@dataclass(frozen=True)
+class _Amount:
+    number: float
+    unit: str
+    approximate: bool = False
 
 
 @dataclass(frozen=True)
 class _Meter:
     percent: float
-    size: str | None
-    eta: str | None
-    speed: str | None
+    size: _Amount | None
+    eta: str
+    speed: _Amount | None
 
 
 def render_progress(
@@ -74,47 +85,63 @@ def _parse_meter(line: str) -> _Meter | None:
     return _Meter(
         float(percent.group("percent")),
         _size(rest),
-        _pretty_time(when),
+        when,
         _speed(rest),
     )
 
 
-def _size(rest: str) -> str | None:
+def _size(rest: str) -> _Amount | None:
     match = _OF.search(rest)
     if match is None:
         return None
-    amount = _pretty_amount(match.group("size"))
-    if amount is None:
+    parsed = _parse_amount(match.group("size"))
+    if parsed is None:
         return None
-    if match.group("tilde"):
-        return f"~{amount}"
-    return amount
+    number, unit = parsed
+    return _Amount(number, unit, approximate=match.group("tilde") is not None)
 
 
-def _speed(rest: str) -> str | None:
+def _speed(rest: str) -> _Amount | None:
     match = _AT.search(rest)
     if match is None:
         return None
-    return _pretty_amount(match.group("speed"))
+    parsed = _parse_amount(match.group("speed"))
+    if parsed is None:
+        return None
+    number, unit = parsed
+    return _Amount(number, unit)
 
 
-def _pretty_amount(token: str) -> str | None:
+def _parse_amount(token: str) -> tuple[float, str] | None:
     if token.lower().startswith("unknown") or token.upper() == "N/A":
         return None
     match = _AMOUNT.fullmatch(token)
     if match is None:
         return None
-    rate = match.group("rate") or ""
-    return f"{match.group('num')} {match.group('unit')}{rate}"
+    return float(match.group("num")), match.group("unit")
 
 
-def _pretty_time(token: str) -> str | None:
+def _format_size(amount: _Amount | None) -> str:
+    if amount is None:
+        return _SIZE_EMPTY
+    mark = "~" if amount.approximate else " "
+    return f"{mark}{amount.number:7.2f} {amount.unit:>3}"
+
+
+def _format_speed(amount: _Amount | None) -> str:
+    if amount is None:
+        return _SPEED_EMPTY
+    return f"{amount.number:7.2f} {amount.unit:>3}/s"
+
+
+def _format_eta(token: str) -> str:
+    """Always ``HH:MM:SS``. An ETA from yt-dlp has already lost one leading ``00:``."""
     text = token.strip()
-    if not text or text.lower() == "unknown":
-        return None
-    if text.startswith("00:"):
-        text = text[3:]
-    return text
+    if text.count(":") == 1:
+        text = "00:" + text
+    if _CLOCK.fullmatch(text):
+        return text
+    return _ETA_EMPTY
 
 
 def _bar(percent: float) -> list[tuple[str, str]]:
@@ -132,13 +159,12 @@ def _bar(percent: float) -> list[tuple[str, str]]:
 
 
 def _fields(meter: _Meter) -> list[tuple[str, str]]:
-    fields: list[tuple[str, str]] = [("class:progress_text", _percent_label(meter.percent))]
-    if meter.size:
-        fields.append(("class:hint_common", meter.size))
-    if meter.eta:
-        fields.append(("class:hint_common", meter.eta))
-    if meter.speed:
-        fields.append(("class:status_data", meter.speed))
+    fields = (
+        ("class:progress_text", _percent_label(meter.percent)),
+        ("class:hint_common", _format_size(meter.size)),
+        ("class:hint_common", _format_eta(meter.eta)),
+        ("class:status_data", _format_speed(meter.speed)),
+    )
     parts: list[tuple[str, str]] = []
     for index, field in enumerate(fields):
         if index:
@@ -149,9 +175,7 @@ def _fields(meter: _Meter) -> list[tuple[str, str]]:
 
 def _percent_label(percent: float) -> str:
     shown = round(min(100.0, max(0.0, percent)), 1)
-    if shown == int(shown):
-        return f"{int(shown)}%"
-    return f"{shown:.1f}%"
+    return f"{shown:5.1f}%"
 
 
 def _phase(line: str, width: int) -> list[tuple[str, str]]:

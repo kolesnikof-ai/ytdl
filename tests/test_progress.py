@@ -22,6 +22,14 @@ def _text(parts: list[tuple[str, str]]) -> str:
     return "".join(piece for _style, piece in parts)
 
 
+def _meter(line: str) -> tuple[str, str, str, str]:
+    parts = render_progress(index=1, total=1, number=1, title="One", line=line, width=80)
+    percent = next(piece for style, piece in parts if style == "class:progress_text" and piece.endswith("%"))
+    size, eta = [piece for style, piece in parts if style == "class:hint_common"]
+    speed = next(piece for style, piece in parts if style == "class:status_data")
+    return percent, size, eta, speed
+
+
 class ProgressRenderTests(unittest.TestCase):
     def test_live_line_orders_percent_size_eta_and_speed(self) -> None:
         parts = render_progress(
@@ -36,14 +44,14 @@ class ProgressRenderTests(unittest.TestCase):
         self.assertIn(("class:row_number", "11"), parts)
         self.assertIn(("class:progress_text", "Trade wars"), parts)
         self.assertIn(("class:tab_queue", "███"), parts)
-        self.assertIn(("class:progress_text", "16.6%"), parts)
-        self.assertIn(("class:hint_common", "~900.21 MiB"), parts)
-        self.assertIn(("class:hint_common", "04:00"), parts)
-        self.assertIn(("class:status_data", "3.10 MiB/s"), parts)
+        self.assertIn(("class:progress_text", " 16.6%"), parts)
+        self.assertIn(("class:hint_common", "~ 900.21 MiB"), parts)
+        self.assertIn(("class:hint_common", "00:04:00"), parts)
+        self.assertIn(("class:status_data", "   3.10 MiB/s"), parts)
         second = _text(parts).split("\n", 1)[1]
-        self.assertLess(second.index("16.6%"), second.index("~900.21 MiB"))
-        self.assertLess(second.index("~900.21 MiB"), second.index("04:00"))
-        self.assertLess(second.index("04:00"), second.index("3.10 MiB/s"))
+        self.assertLess(second.index(" 16.6%"), second.index("~ 900.21 MiB"))
+        self.assertLess(second.index("~ 900.21 MiB"), second.index("00:04:00"))
+        self.assertLess(second.index("00:04:00"), second.index("   3.10 MiB/s"))
         self.assertNotIn("frag", second)
         self.assertNotIn("114/694", second)
 
@@ -58,15 +66,15 @@ class ProgressRenderTests(unittest.TestCase):
         )
         self.assertIn(("class:tab_done", "█" * 20), parts)
         self.assertFalse(any(style == "class:progress_track" for style, _piece in parts))
-        self.assertIn(("class:progress_text", "100%"), parts)
-        self.assertIn(("class:hint_common", "10.00 MiB"), parts)
-        self.assertIn(("class:hint_common", "00:03"), parts)
-        self.assertIn(("class:status_data", "3.33 MiB/s"), parts)
+        self.assertIn(("class:progress_text", "100.0%"), parts)
+        self.assertIn(("class:hint_common", "   10.00 MiB"), parts)
+        self.assertIn(("class:hint_common", "00:00:03"), parts)
+        self.assertIn(("class:status_data", "   3.33 MiB/s"), parts)
         second = _text(parts).split("\n", 1)[1]
-        self.assertLess(second.index("10.00 MiB"), second.index("00:03"))
-        self.assertLess(second.index("00:03"), second.index("3.33 MiB/s"))
+        self.assertLess(second.index("   10.00 MiB"), second.index("00:00:03"))
+        self.assertLess(second.index("00:00:03"), second.index("   3.33 MiB/s"))
 
-    def test_unknown_fields_are_left_out(self) -> None:
+    def test_unknown_fields_keep_their_columns(self) -> None:
         parts = render_progress(
             index=1,
             total=1,
@@ -77,10 +85,25 @@ class ProgressRenderTests(unittest.TestCase):
         )
         second = _text(parts).split("\n", 1)[1]
         self.assertIn(("class:progress_track", "░" * 20), parts)
-        self.assertIn(("class:progress_text", "0%"), parts)
+        self.assertIn(("class:progress_text", "  0.0%"), parts)
+        self.assertIn(("class:hint_common", "   --.--  --"), parts)
+        self.assertIn(("class:hint_common", "--:--:--"), parts)
+        self.assertIn(("class:status_data", "  --.--  --/s"), parts)
         self.assertNotIn("N/A", second)
         self.assertNotIn("Unknown", second)
-        self.assertNotIn("MiB/s", second)
+
+    def test_meter_columns_keep_the_same_width(self) -> None:
+        live = _meter(
+            "[download]  16.6% of ~  900.21MiB at    3.10MiB/s ETA     04:00"
+        )
+        short = _meter(
+            "[download]  78.8% of    63.91MiB at    7.95MiB/s ETA     00:01"
+        )
+        blank = _meter("[download]   0.0% of ~       N/A at  Unknown B/s ETA  Unknown")
+        for fields in (live, short, blank):
+            self.assertEqual([len(field) for field in fields], [6, 12, 8, 13])
+        self.assertEqual(short[2], "00:00:01")
+        self.assertEqual(live[2], "00:04:00")
 
     def test_unknown_values_stay_a_quiet_phase(self) -> None:
         parts = render_progress(
@@ -157,6 +180,6 @@ class ProgressScreenTests(unittest.TestCase):
             self.assertIn("Trade wars", text)
             self.assertNotIn("uQupZnXJZno", text)
             self.assertNotIn("frag", text)
-            self.assertLess(text.index("16.6%"), text.index("~900.21 MiB"))
-            self.assertLess(text.index("~900.21 MiB"), text.index("04:00"))
-            self.assertLess(text.index("04:00"), text.index("3.10 MiB/s"))
+            self.assertLess(text.index(" 16.6%"), text.index("~ 900.21 MiB"))
+            self.assertLess(text.index("~ 900.21 MiB"), text.index("00:04:00"))
+            self.assertLess(text.index("00:04:00"), text.index("3.10 MiB/s"))
