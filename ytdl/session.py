@@ -15,6 +15,7 @@ from prompt_toolkit.layout.controls import BufferControl, FormattedTextControl
 from prompt_toolkit.styles import Style
 
 from ytdl.library import Prepared
+from ytdl.progress import render_progress
 from ytdl.runner import ProcessSlot, clear_stop, human_error, missing_tools, request_stop, run_queue
 from ytdl.search import highlight, rank
 from ytdl.sources import Video
@@ -122,7 +123,11 @@ def build_app(prepared: Prepared, *, input=None, output=None) -> Application:  #
             Window(FormattedTextControl(screen.status_line), height=1),
             Window(FormattedTextControl(lambda: ""), height=1),
             ConditionalContainer(
-                Window(FormattedTextControl(screen.progress), height=2, style="class:progress"),
+                Window(FormattedTextControl(screen.progress), height=2, wrap_lines=False),
+                filter=downloading,
+            ),
+            ConditionalContainer(
+                Window(FormattedTextControl(lambda: ""), height=1),
                 filter=downloading,
             ),
             ConditionalContainer(
@@ -178,8 +183,7 @@ class _Screen:
         self._message_token = 0
         self._message_timer: threading.Timer | None = None
         self.downloading = False
-        self.banner = ""
-        self.progress_line = ""
+        self._reset_progress()
         self.abort_event = threading.Event()
         self.stop_event = threading.Event()
         self.process_slot = ProcessSlot()
@@ -379,8 +383,7 @@ class _Screen:
         self.list_index = 0
         self.list_offset = 0
         self.clear_message()
-        self.banner = ""
-        self.progress_line = ""
+        self._reset_progress()
         if self.app is not None:
             self.app.refresh_interval = 0.2
         self.thread = threading.Thread(target=self._download, name="ytdl-download", daemon=True)
@@ -428,8 +431,24 @@ class _Screen:
             parts.append((f"class:{key}", f"{label}: {value}"))
         return parts
 
-    def progress(self) -> str:
-        return f"{self.banner}\n{self.progress_line}"
+    def _reset_progress(self) -> None:
+        self.progress_index = 0
+        self.progress_total = 0
+        self.progress_number = 0
+        self.progress_title = ""
+        self.progress_line = ""
+
+    def progress(self) -> list[tuple[str, str]]:
+        if self.progress_total <= 0:
+            return [("", "\n")]
+        return render_progress(
+            index=self.progress_index,
+            total=self.progress_total,
+            number=self.progress_number,
+            title=self.progress_title,
+            line=self.progress_line,
+            width=_columns(),
+        )
 
     def show_message(self, text: str, kind: str = "info", *, seconds: float | None = None) -> None:
         self._cancel_message_timer()
@@ -522,7 +541,7 @@ class _Screen:
         rows = self._visible()
         extra = 0
         if self.downloading:
-            extra += 2
+            extra += 3
         if self.message:
             extra += 2
         height = _visible_rows(extra)
@@ -586,14 +605,16 @@ class _Screen:
             self.show_message(text, kind)
         finally:
             self.downloading = False
-            self.banner = ""
-            self.progress_line = ""
+            self._reset_progress()
             if self.app is not None:
                 self.app.refresh_interval = None
                 self.app.invalidate()
 
     def _on_item(self, index: int, total: int, item: Item) -> None:
-        self.banner = f"[{index}/{total}] {item.n} {item.id} - {item.title}"
+        self.progress_index = index
+        self.progress_total = total
+        self.progress_number = item.n
+        self.progress_title = item.title
         self.progress_line = ""
         self._redraw()
 
@@ -782,7 +803,8 @@ def _style(colors: dict[str, str] | None = None) -> Style:
             "header": "bold reverse",
             "match": "bold fg:ansiyellow",
             "selected": "reverse",
-            "progress": "fg:ansiyellow",
+            "progress_text": "fg:ansiwhite",
+            "progress_track": "fg:ansibrightblack",
             "message_error": f"bold reverse {style_token(palette['tab_failed'])}",
             "message_done": f"bold reverse {style_token(palette['tab_done'])}",
             "message_info": f"bold reverse {style_token(palette['tab_search'])}",
