@@ -6,7 +6,16 @@ import unittest
 from pathlib import Path
 
 from ytdl.library import acquire_lock, release_lock
-from ytdl.runner import build_argv, classify_error, human_error, is_bot_check, request_stop, run_queue, _read_output
+from ytdl.runner import (
+    build_argv,
+    build_argvs,
+    classify_error,
+    human_error,
+    is_bot_check,
+    request_stop,
+    run_queue,
+    _read_output,
+)
 from ytdl.theme import ContentSettings, DownloadSettings
 from ytdl.state import Item, empty_state
 
@@ -33,7 +42,6 @@ class FakeProcess:
 
 def _ready(out: Path, video_id: str) -> None:
     (out / f"{video_id}.mp4").write_bytes(b"x")
-    (out / f"{video_id}.m4a").write_bytes(b"x")
     (out / f"{video_id}.info.json").write_text("{}", encoding="utf-8")
 
 
@@ -52,17 +60,11 @@ class RunnerTests(unittest.TestCase):
                 "bv*+ba/b",
                 "--merge-output-format",
                 "mp4",
-                "-x",
-                "--audio-format",
-                "best",
-                "--keep-video",
+                "--embed-thumbnail",
                 "--write-subs",
                 "--write-auto-subs",
                 "--sub-langs",
                 "ru",
-                "--convert-subs",
-                "srt",
-                "--embed-thumbnail",
                 "--write-info-json",
                 "-o",
                 str(out / "%(id)s.%(ext)s"),
@@ -79,38 +81,58 @@ class RunnerTests(unittest.TestCase):
 
     def test_build_argv_follows_the_content_profile(self) -> None:
         out = Path("/videos/show")
-        height = build_argv("abc", out, ContentSettings("1080", None, None, False))
+        quiet = dict(subtitle_file=False, info_file=False, video_cover=False, cover_file=False)
+        height = build_argv("abc", out, ContentSettings(video_quality="1080", **quiet))
         self.assertEqual(height[height.index("-f") + 1], "bv*[height<=1080]+ba/b[height<=1080]")
         self.assertNotIn("-x", height)
         self.assertNotIn("--write-subs", height)
         self.assertNotIn("--write-info-json", height)
 
-        both = build_argv("abc", out, ContentSettings("best", "mp3", "ru", False))
+        both = build_argv("abc", out, ContentSettings(audio_file=True, audio_format="mp3", info_file=False, video_cover=False))
         self.assertEqual(both[both.index("-f") + 1], "bv*+ba/b")
         self.assertEqual(both[both.index("--audio-format") + 1], "mp3")
         self.assertIn("--keep-video", both)
 
-        limited = build_argv("abc", out, ContentSettings("480", None, None, False))
-        self.assertEqual(limited[limited.index("-f") + 1], "bv*[height<=480]+ba/b[height<=480]")
-        self.assertNotIn("-x", limited)
+        mute = build_argv("abc", out, ContentSettings(video_audio=False, video_quality="480", **quiet))
+        self.assertEqual(mute[mute.index("-f") + 1], "bv*[height<=480]")
+        self.assertNotIn("-x", mute)
 
-        origin = build_argv("abc", out, ContentSettings(None, "origin", None, False))
+        origin = build_argv(
+            "abc",
+            out,
+            ContentSettings(video_file=False, audio_file=True, audio_format="origin", **quiet),
+        )
         self.assertEqual(origin[origin.index("-f") + 1], "ba/b")
         self.assertEqual(origin[origin.index("--audio-format") + 1], "best")
         self.assertNotIn("--keep-video", origin)
         self.assertNotIn("--merge-output-format", origin)
 
-        audio = build_argv("abc", out, ContentSettings(None, "opus", "en", True))
-        self.assertEqual(audio[audio.index("-f") + 1], "ba/b")
-        self.assertIn("-x", audio)
-        self.assertEqual(audio[audio.index("--audio-format") + 1], "opus")
-        self.assertEqual(audio[audio.index("--sub-langs") + 1], "en")
-        self.assertIn("--embed-thumbnail", audio)
-        self.assertIn("--write-info-json", audio)
+        split = build_argvs(
+            "abc",
+            out,
+            ContentSettings(video_audio=False, audio_file=True, audio_format="opus", **quiet),
+        )
+        self.assertEqual(len(split), 2)
+        self.assertEqual(split[0][split[0].index("-f") + 1], "bv*")
+        self.assertNotIn("-x", split[0])
+        self.assertEqual(split[1][split[1].index("--audio-format") + 1], "opus")
 
-        notes = build_argv("abc", out, ContentSettings(None, None, "ru,en", True))
+        notes = build_argv(
+            "abc",
+            out,
+            ContentSettings(
+                video_file=False,
+                subtitle_langs="ru,en",
+                subtitle_format="srt",
+                cover_file=True,
+                cover_format="jpg",
+                info_file=True,
+            ),
+        )
         self.assertIn("--skip-download", notes)
         self.assertIn("--write-thumbnail", notes)
+        self.assertIn("--convert-thumbnails", notes)
+        self.assertIn("--convert-subs", notes)
         self.assertNotIn("--embed-thumbnail", notes)
         self.assertEqual(notes[notes.index("--sub-langs") + 1], "ru,en")
 
@@ -371,7 +393,15 @@ class RunnerTests(unittest.TestCase):
     def test_audio_only_succeeds_without_an_mp4(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             out = Path(raw)
-            profile = ContentSettings(None, "mp3", None, False)
+            profile = ContentSettings(
+                video_file=False,
+                video_cover=False,
+                audio_file=True,
+                audio_format="mp3",
+                subtitle_file=False,
+                cover_file=False,
+                info_file=False,
+            )
 
             def popen(argv: list[str], **_kwargs: object) -> FakeProcess:
                 self.assertEqual(argv[argv.index("--audio-format") + 1], "mp3")
@@ -430,7 +460,13 @@ class RunnerTests(unittest.TestCase):
                 out / "state.json",
                 popen=popen,
                 sleep=lambda _seconds: None,
-                content=ContentSettings(None, None, None, False),
+                content=ContentSettings(
+                    video_file=False,
+                    audio_file=False,
+                    subtitle_file=False,
+                    cover_file=False,
+                    info_file=False,
+                ),
             )
             self.assertEqual(result, "unconfigured")
             self.assertEqual(calls, [])

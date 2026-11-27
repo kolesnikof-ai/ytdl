@@ -55,7 +55,6 @@ class StateTests(unittest.TestCase):
             self.assertEqual(state.items["ccc"].status, "queued")
             self.assertEqual(state.queue[0], "ccc")
             (out / "ccc.mp4").write_bytes(b"video")
-            (out / "ccc.m4a").write_bytes(b"audio")
             (out / "ccc.info.json").write_text("{}", encoding="utf-8")
             state.items["ccc"].status = "downloading"
             reconcile(state, videos, out, pid_is_alive=False)
@@ -75,7 +74,6 @@ class StateTests(unittest.TestCase):
             state.items["hide"] = Item(id="hide", n=0, title="", status="excluded")
             state.queue = ["ghost", "keep", "later", "old"]
             (out / "old.mp4").write_bytes(b"video")
-            (out / "old.m4a").write_bytes(b"audio")
             (out / "old.info.json").write_text("{}", encoding="utf-8")
             self.assertTrue(reconcile(state, videos, out, pid_is_alive=False))
             self.assertEqual(state.queue, ["ghost", "keep", "later"])
@@ -102,7 +100,15 @@ class StateTests(unittest.TestCase):
     def test_reconcile_accepts_audio_without_mp4(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             out = Path(raw)
-            profile = ContentSettings(None, "m4a", None, False)
+            profile = ContentSettings(
+                video_file=False,
+                audio_file=True,
+                audio_format="m4a",
+                subtitle_file=False,
+                cover_file=False,
+                info_file=False,
+                video_cover=False,
+            )
             state = empty_state("show.json")
             state.items["aaa"] = Item(id="aaa", n=1, title="One", status="done")
             (out / "aaa.m4a").write_bytes(b"audio")
@@ -117,7 +123,15 @@ class StateTests(unittest.TestCase):
     def test_artifacts_follow_each_selected_part(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             out = Path(raw)
-            subs = ContentSettings(None, None, "ru", False)
+            subs = ContentSettings(
+                video_file=False,
+                subtitle_file=True,
+                subtitle_format="srt",
+                subtitle_langs="ru",
+                info_file=False,
+                cover_file=False,
+                video_cover=False,
+            )
             self.assertFalse(artifacts_ready(out, "aaa", subs))
             (out / "aaa.en.srt").write_text("1\n", encoding="utf-8")
             self.assertFalse(artifacts_ready(out, "aaa", subs))
@@ -125,24 +139,46 @@ class StateTests(unittest.TestCase):
             self.assertFalse(artifacts_ready(out, "aaa", subs))
             (out / "aaa.ru.srt").write_text("1\n", encoding="utf-8")
             self.assertTrue(artifacts_ready(out, "aaa", subs))
-            pair = ContentSettings(None, None, "ru,en", False)
+            pair = ContentSettings(
+                video_file=False,
+                subtitle_format="srt",
+                subtitle_langs="ru,en",
+                info_file=False,
+                cover_file=False,
+                video_cover=False,
+            )
             self.assertTrue(artifacts_ready(out, "aaa", pair))
             (out / "bbb.fr.srt").write_text("1\n", encoding="utf-8")
             self.assertFalse(artifacts_ready(out, "bbb", pair))
             (out / "bbb.en.srt").write_text("1\n", encoding="utf-8")
             self.assertTrue(artifacts_ready(out, "bbb", pair))
-            meta = ContentSettings(None, None, None, True)
+            meta = ContentSettings(
+                video_file=False,
+                subtitle_file=False,
+                cover_file=False,
+                info_file=True,
+                video_cover=False,
+            )
             self.assertFalse(artifacts_ready(out, "aaa", meta))
             (out / "aaa.info.json").write_text("{}", encoding="utf-8")
             self.assertTrue(artifacts_ready(out, "aaa", meta))
-            both = ContentSettings("best", "origin", None, True)
-            self.assertFalse(artifacts_ready(out, "aaa", both))
-            (out / "aaa.mp4").write_bytes(b"x")
-            self.assertFalse(artifacts_ready(out, "aaa", both))
-            (out / "aaa.m4a").write_bytes(b"x")
-            self.assertTrue(artifacts_ready(out, "aaa", both))
-            video_only = ContentSettings("720", None, None, False)
-            self.assertTrue(artifacts_ready(out, "aaa", video_only))
+            picture = ContentSettings(subtitle_file=False, cover_file=False)
+            self.assertFalse(artifacts_ready(out, "ccc", picture))
+            (out / "ccc.mp4").write_bytes(b"x")
+            self.assertFalse(artifacts_ready(out, "ccc", picture))
+            (out / "ccc.info.json").write_text("{}", encoding="utf-8")
+            self.assertTrue(artifacts_ready(out, "ccc", picture))
+            cover = ContentSettings(
+                video_file=False,
+                subtitle_file=False,
+                cover_file=True,
+                cover_format="jpg",
+                info_file=False,
+                video_cover=False,
+            )
+            self.assertFalse(artifacts_ready(out, "ddd", cover))
+            (out / "ddd.jpg").write_bytes(b"x")
+            self.assertTrue(artifacts_ready(out, "ddd", cover))
 
     def test_live_pid_keeps_downloading_item(self) -> None:
         with tempfile.TemporaryDirectory() as raw:

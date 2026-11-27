@@ -200,33 +200,64 @@ class CliTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as raw:
             path = Path(raw) / "config.toml"
             path.write_text(
-                '[content]\nvideo = "720"\naudio = false\nsubtitles = "EN, ru"\nmetadata = false\n',
+                "\n".join(
+                    [
+                        "[content.video]",
+                        "file = true",
+                        "audio = false",
+                        "cover = false",
+                        'format = "webm"',
+                        "quality = 1080",
+                        "[content.audio]",
+                        "file = true",
+                        'format = "mp3"',
+                        'quality = "nope"',
+                        "[content.subtitle]",
+                        "file = true",
+                        'format = "srt"',
+                        'langs = "EN, ru"',
+                        "[content.cover]",
+                        "file = true",
+                        'format = "png"',
+                        "[content.info]",
+                        "file = false",
+                    ]
+                ),
                 encoding="utf-8",
             )
             settings = load_content_settings(path)
-            self.assertEqual(settings.video, "720")
-            self.assertIsNone(settings.audio)
-            self.assertEqual(settings.subtitles, "en,ru")
-            self.assertFalse(settings.metadata)
+            self.assertTrue(settings.video_file)
+            self.assertFalse(settings.video_audio)
+            self.assertFalse(settings.video_cover)
+            self.assertEqual(settings.video_format, "webm")
+            self.assertEqual(settings.video_quality, "1080")
+            self.assertTrue(settings.audio_file)
+            self.assertEqual(settings.audio_format, "mp3")
+            self.assertEqual(settings.audio_quality, "best")
+            self.assertEqual(settings.subtitle_format, "srt")
+            self.assertEqual(settings.subtitle_langs, "en,ru")
+            self.assertTrue(settings.cover_file)
+            self.assertEqual(settings.cover_format, "png")
+            self.assertFalse(settings.info_file)
             path.write_text(
-                '[content]\nvideo = "false"\naudio = "nope"\nsubtitles = "ru, ???"\nmetadata = "yes"\n',
+                '[content.video]\nquality = "nope"\n[content.subtitle]\nlangs = "ru, ???"\n',
                 encoding="utf-8",
             )
             settings = load_content_settings(path)
-            self.assertIsNone(settings.video)
-            self.assertEqual(settings.audio, "origin")
-            self.assertEqual(settings.subtitles, "ru")
-            self.assertTrue(settings.metadata)
-            path.write_text("[content]\nvideo = 1080\n", encoding="utf-8")
-            self.assertEqual(load_content_settings(path).video, "1080")
+            self.assertEqual(settings.video_quality, "best")
+            self.assertEqual(settings.subtitle_langs, "ru")
             missing = load_content_settings(Path(raw) / "missing.toml")
-            self.assertEqual(missing.video, "best")
-            self.assertEqual(missing.audio, "origin")
-            self.assertEqual(missing.subtitles, "ru")
-            self.assertTrue(missing.metadata)
+            self.assertTrue(missing.video_file)
+            self.assertTrue(missing.video_audio)
+            self.assertTrue(missing.video_cover)
+            self.assertEqual(missing.video_format, "mp4")
+            self.assertEqual(missing.video_quality, "best")
+            self.assertFalse(missing.audio_file)
+            self.assertEqual(missing.subtitle_langs, "ru")
+            self.assertEqual(missing.subtitle_format, "origin")
+            self.assertFalse(missing.cover_file)
+            self.assertTrue(missing.info_file)
             self.assertTrue(missing.selected)
-            path.write_text('[content]\naudio = "best"\n', encoding="utf-8")
-            self.assertEqual(load_content_settings(path).audio, "origin")
 
     def test_start_refuses_an_empty_content_profile(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
@@ -239,7 +270,20 @@ class CliTests(unittest.TestCase):
             out = root / "downloads"
             out.mkdir()
             (root / "config.toml").write_text(
-                "[content]\nvideo = false\naudio = false\nsubtitles = false\nmetadata = false\n",
+                "\n".join(
+                    [
+                        "[content.video]",
+                        "file = false",
+                        "[content.audio]",
+                        "file = false",
+                        "[content.subtitle]",
+                        "file = false",
+                        "[content.cover]",
+                        "file = false",
+                        "[content.info]",
+                        "file = false",
+                    ]
+                ),
                 encoding="utf-8",
             )
             prepared = prepare(source, out)

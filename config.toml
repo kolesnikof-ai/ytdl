@@ -39,11 +39,30 @@ sort = "ask"
 [screen]
 message_seconds = 10
 
-[content]
-video = "best"
-audio = "origin"
-subtitles = "ru"
-metadata = true
+[content.video]
+file = true
+audio = true
+cover = true
+format = "mp4"
+quality = "best"
+
+[content.audio]
+file = false
+format = "origin"
+quality = "best"
+
+[content.subtitle]
+file = true
+format = "origin"
+langs = "ru"
+
+[content.cover]
+file = false
+format = "origin"
+quality = "best"
+
+[content.info]
+file = true
 
 [download]
 pause_between = 0

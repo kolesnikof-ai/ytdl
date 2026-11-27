@@ -389,44 +389,69 @@ def _deduped_known(state: State) -> list[str]:
     return queue
 
 
+_VIDEO_EXTS = {"mp4", "webm", "mkv"}
 _AUDIO_EXTS = {"m4a", "webm", "opus", "ogg", "mp3", "aac", "flac", "wav", "mka"}
+_COVER_EXTS = {"jpg", "jpeg", "png", "webp"}
+_SUBTITLE_EXTS = {"srt", "vtt", "ass", "srv3", "ttml"}
 
 
 def artifacts_ready(out_dir: Path, video_id: str, content: ContentSettings) -> bool:
-    """True when every required product for this content profile is on disk."""
+    """True when every required file for this content profile is on disk.
+
+    Subtitles are required only when no video or audio file was requested.
+    A video that has no subtitles in the chosen languages still counts as done.
+    An embedded cover is not a separate file and is not checked here.
+    """
     if not content.selected:
         return False
-    if content.video or content.audio:
-        if not _media_ready(out_dir, video_id, content):
-            return False
-        if content.metadata and not _nonempty(out_dir / f"{video_id}.info.json"):
-            return False
-        return True
-    if content.metadata:
-        return _nonempty(out_dir / f"{video_id}.info.json")
-    return _subtitle_ready(out_dir, video_id, content)
-
-
-def _media_ready(out_dir: Path, video_id: str, content: ContentSettings) -> bool:
-    if content.video and not _nonempty(out_dir / f"{video_id}.mp4"):
+    if content.video_file and not _video_ready(out_dir, video_id, content):
         return False
-    if content.audio and not _audio_ready(out_dir, video_id, content.audio):
+    if content.audio_file and not _audio_ready(out_dir, video_id, content):
         return False
-    return bool(content.video or content.audio)
+    if content.cover_file and not _cover_ready(out_dir, video_id, content):
+        return False
+    if content.info_file and not _nonempty(out_dir / f"{video_id}.info.json"):
+        return False
+    subtitle_only = content.subtitle_file and content.subtitle_langs and not content.video_file and not content.audio_file
+    if subtitle_only and not _subtitle_ready(out_dir, video_id, content):
+        return False
+    return True
 
 
-def _audio_ready(out_dir: Path, video_id: str, audio: str) -> bool:
-    if audio in {"m4a", "mp3", "opus"}:
-        return _nonempty(out_dir / f"{video_id}.{audio}")
+def _video_ready(out_dir: Path, video_id: str, content: ContentSettings) -> bool:
+    if content.video_format in {"mp4", "webm"}:
+        return _nonempty(out_dir / f"{video_id}.{content.video_format}")
+    return any(_nonempty(out_dir / f"{video_id}.{ext}") for ext in _VIDEO_EXTS)
+
+
+def _audio_ready(out_dir: Path, video_id: str, content: ContentSettings) -> bool:
+    if content.audio_format in {"m4a", "mp3", "opus"}:
+        return _nonempty(out_dir / f"{video_id}.{content.audio_format}")
     return any(_nonempty(out_dir / f"{video_id}.{ext}") for ext in _AUDIO_EXTS)
 
 
+def _cover_ready(out_dir: Path, video_id: str, content: ContentSettings) -> bool:
+    if content.cover_format in {"jpg", "png", "webp"}:
+        extensions = {"jpg", "jpeg"} if content.cover_format == "jpg" else {content.cover_format}
+    else:
+        extensions = _COVER_EXTS
+    return any(_nonempty(out_dir / f"{video_id}.{ext}") for ext in extensions)
+
+
 def _subtitle_ready(out_dir: Path, video_id: str, content: ContentSettings) -> bool:
-    """True when a requested language has a non-empty ``<id>.<lang>.srt``."""
-    if not content.subtitles:
+    """True when a requested language has a non-empty subtitle file."""
+    if not content.subtitle_langs:
         return False
-    langs = [part.strip().lower() for part in content.subtitles.split(",") if part.strip()]
-    return any(_nonempty(out_dir / f"{video_id}.{lang}.srt") for lang in langs)
+    if content.subtitle_format in {"srt", "vtt"}:
+        extensions = {content.subtitle_format}
+    else:
+        extensions = _SUBTITLE_EXTS
+    langs = [part.strip().lower() for part in content.subtitle_langs.split(",") if part.strip()]
+    return any(
+        _nonempty(out_dir / f"{video_id}.{lang}.{ext}")
+        for lang in langs
+        for ext in extensions
+    )
 
 
 def _nonempty(path: Path) -> bool:

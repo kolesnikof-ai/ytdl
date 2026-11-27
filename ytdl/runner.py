@@ -64,12 +64,33 @@ def build_argv(
     out_dir: Path,
     content: ContentSettings | None = None,
 ) -> list[str]:
+    """First yt-dlp command for this item. Use ``build_argvs`` when a second file needs its own call."""
+    return build_argvs(video_id, out_dir, content)[0]
+
+
+def build_argvs(
+    video_id: str,
+    out_dir: Path,
+    content: ContentSettings | None = None,
+) -> list[list[str]]:
+    """One command per media product that cannot share a single yt-dlp invocation."""
     profile = content if content is not None else ContentSettings()
+    commands: list[list[str]] = []
+    if profile.video_file:
+        commands.append(_command(video_id, out_dir, [*_video_args(profile), *_extra_args(profile)]))
+    separate_audio = profile.audio_file and not (profile.video_file and profile.video_audio)
+    if separate_audio:
+        extras = [] if commands else _extra_args(profile, embed=False)
+        commands.append(_command(video_id, out_dir, [*_audio_args(profile), *extras]))
+    if not commands:
+        commands.append(_command(video_id, out_dir, ["--skip-download", *_extra_args(profile, embed=False)]))
+    return commands
+
+
+def _command(video_id: str, out_dir: Path, options: list[str]) -> list[str]:
     return [
         "yt-dlp",
-        *_media_args(profile),
-        *_subtitle_args(profile),
-        *_metadata_args(profile),
+        *options,
         "-o",
         str(out_dir / "%(id)s.%(ext)s"),
         "--continue",
@@ -83,55 +104,71 @@ def build_argv(
     ]
 
 
-def _media_args(content: ContentSettings) -> list[str]:
-    if content.video and content.audio:
-        return [
-            "-f",
-            _video_format(content.video),
-            "--merge-output-format",
-            "mp4",
-            *_extract_args(content.audio),
-            "--keep-video",
-        ]
-    if content.video:
-        return ["-f", _video_format(content.video), "--merge-output-format", "mp4"]
-    if content.audio:
-        return ["-f", "ba/b", *_extract_args(content.audio)]
-    return ["--skip-download"]
+def _video_args(content: ContentSettings) -> list[str]:
+    args = ["-f", _video_selector(content.video_quality, content.video_audio)]
+    if content.video_format in {"mp4", "webm"}:
+        args.extend(["--merge-output-format", content.video_format])
+    if content.audio_file and content.video_audio:
+        args.extend(_extract_args(content.audio_format))
+        args.append("--keep-video")
+    return args
 
 
-def _video_format(video: str) -> str:
-    """Best picture at the chosen height, with the audio that belongs to it."""
-    if video == "best":
-        return "bv*+ba/b"
-    return f"bv*[height<={video}]+ba/b[height<={video}]"
+def _video_selector(quality: str, with_audio: bool) -> str:
+    """Picture at the chosen height. Soundtrack inside the file is the best audio, not height-capped."""
+    if quality == "best":
+        picture = "bv*"
+        fallback = "/b"
+    else:
+        picture = f"bv*[height<={quality}]"
+        fallback = f"/b[height<={quality}]"
+    if not with_audio:
+        return picture
+    return f"{picture}+ba{fallback}"
 
 
-def _extract_args(audio: str) -> list[str]:
-    """Best audio in the requested container. ``origin`` is left unconverted."""
-    container = "best" if audio == "origin" else audio
+def _audio_args(content: ContentSettings) -> list[str]:
+    return ["-f", "ba/b", *_extract_args(content.audio_format)]
+
+
+def _extract_args(audio_format: str) -> list[str]:
+    """Best audio. ``origin`` keeps the source container."""
+    container = "best" if audio_format == "origin" else audio_format
     return ["-x", "--audio-format", container]
 
 
+def _extra_args(content: ContentSettings, *, embed: bool = True) -> list[str]:
+    args: list[str] = []
+    if embed and content.video_file and content.video_cover:
+        args.append("--embed-thumbnail")
+    args.extend(_subtitle_args(content))
+    args.extend(_cover_file_args(content))
+    if content.info_file:
+        args.append("--write-info-json")
+    return args
+
+
 def _subtitle_args(content: ContentSettings) -> list[str]:
-    if not content.subtitles:
+    if not content.subtitle_file or not content.subtitle_langs:
         return []
-    return [
+    args = [
         "--write-subs",
         "--write-auto-subs",
         "--sub-langs",
-        content.subtitles,
-        "--convert-subs",
-        "srt",
+        content.subtitle_langs,
     ]
+    if content.subtitle_format in {"srt", "vtt"}:
+        args.extend(["--convert-subs", content.subtitle_format])
+    return args
 
 
-def _metadata_args(content: ContentSettings) -> list[str]:
-    if not content.metadata:
+def _cover_file_args(content: ContentSettings) -> list[str]:
+    if not content.cover_file:
         return []
-    if content.video or content.audio:
-        return ["--embed-thumbnail", "--write-info-json"]
-    return ["--write-thumbnail", "--write-info-json"]
+    args = ["--write-thumbnail"]
+    if content.cover_format in {"jpg", "png", "webp"}:
+        args.extend(["--convert-thumbnails", content.cover_format])
+    return args
 
 
 def release_archive(out_dir: Path, video_id: str) -> None:
@@ -457,15 +494,21 @@ def _download_item(
             save_state(state_path, state)
         _notify(on_update)
         try:
-            if not artifacts_ready(out_dir, item.id, content):
-                release_archive(out_dir, item.id)
-            code, output = _run_once(
-                build_argv(item.id, out_dir, content),
-                slot=slot,
-                popen=popen,
-                on_progress=on_progress,
-                abort_event=abort_event,
-            )
+            output = ""
+            failed = False
+            for argv in build_argvs(item.id, out_dir, content):
+                if not artifacts_ready(out_dir, item.id, content):
+                    release_archive(out_dir, item.id)
+                code, output = _run_once(
+                    argv,
+                    slot=slot,
+                    popen=popen,
+                    on_progress=on_progress,
+                    abort_event=abort_event,
+                )
+                if code != 0:
+                    failed = True
+                    break
         except FileNotFoundError:
             return "failed", "yt-dlp not found in PATH"
         except KeyboardInterrupt:
@@ -473,7 +516,7 @@ def _download_item(
                 abort_event.set()
             slot.kill()
             return "aborted", output
-        if code == 0 and artifacts_ready(out_dir, item.id, content):
+        if not failed and artifacts_ready(out_dir, item.id, content):
             return "ok", output
         if abort_event is not None and abort_event.is_set():
             return "aborted", output
