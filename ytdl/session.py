@@ -847,7 +847,7 @@ def _style(colors: dict[str, str] | None = None) -> Style:
             "message_done": f"bold reverse {style_token(palette['tab_done'])}",
             "message_info": f"bold reverse {style_token(palette['tab_search'])}",
             "message_text": "fg:ansiwhite",
-            "app_border": "fg:#c084fc",
+            "app_border": style_token(palette["source_header"]),
             "app_name": "fg:ansiwhite",
             "app_version": "fg:#888888",
         }
