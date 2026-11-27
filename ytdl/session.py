@@ -178,8 +178,6 @@ class _Screen:
         self.list_offset = 0
         self.colors = load_colors()
         self.marks: set[str] = set()
-        # None: no stroke. True: paint marks. False: erase marks.
-        self.mark_stroke: bool | None = None
         self.message = ""
         self.message_kind = "info"
         self._message_token = 0
@@ -194,7 +192,6 @@ class _Screen:
         self.buffer = Buffer(multiline=False)
 
         def on_change(_buffer: Buffer) -> None:
-            self._end_mark_stroke()
             self.list_index = 0
             self.list_offset = 0
             if self.app is not None:
@@ -216,13 +213,11 @@ class _Screen:
 
         @bindings.add("up")
         def _up(event: object) -> None:
-            screen._end_mark_stroke()
             screen.move(-1)
             _invalidate(event)
 
         @bindings.add("down")
         def _down(event: object) -> None:
-            screen._end_mark_stroke()
             screen.move(1)
             _invalidate(event)
 
@@ -248,13 +243,11 @@ class _Screen:
 
         @bindings.add("pageup")
         def _page_up(event: object) -> None:
-            screen._end_mark_stroke()
             screen.move(-10)
             _invalidate(event)
 
         @bindings.add("pagedown")
         def _page_down(event: object) -> None:
-            screen._end_mark_stroke()
             screen.move(10)
             _invalidate(event)
 
@@ -295,7 +288,6 @@ class _Screen:
     def _cycle(self, step: int) -> None:
         index = _VIEWS.index(self.view) if self.view in _VIEWS else 0
         self.view = _VIEWS[(index + step) % len(_VIEWS)]
-        self._end_mark_stroke()
         self.list_index = 0
         self.list_offset = 0
 
@@ -306,9 +298,6 @@ class _Screen:
             return
         self.list_index = max(0, min(self.list_index + delta, count - 1))
 
-    def _end_mark_stroke(self) -> None:
-        self.mark_stroke = None
-
     def shift_move(self, delta: int) -> None:
         if self.view not in _MARKABLE:
             self.move(delta)
@@ -317,16 +306,14 @@ class _Screen:
         if video_id is None:
             self.move(delta)
             return
-        if self.mark_stroke is None:
-            self.mark_stroke = video_id not in self.marks
         with self.prepared.lock:
             item = self.prepared.state.items.get(video_id)
             status = item.status if item is not None else ""
         if status != "done":
-            if self.mark_stroke:
-                self.marks.add(video_id)
+            if video_id in self.marks:
+                self.marks.remove(video_id)
             else:
-                self.marks.discard(video_id)
+                self.marks.add(video_id)
         self.move(delta)
         self.clear_message()
         self._redraw()
@@ -341,7 +328,6 @@ class _Screen:
         self._redraw()
 
     def add_to_queue(self) -> None:
-        self._end_mark_stroke()
         if self.view != "search":
             return
         ids = self._target_ids()
@@ -355,7 +341,6 @@ class _Screen:
         self._redraw()
 
     def exclude_marked(self) -> None:
-        self._end_mark_stroke()
         if self.view != "search":
             return
         ids = self._target_ids()
@@ -369,7 +354,6 @@ class _Screen:
         self._redraw()
 
     def remove_marked(self) -> None:
-        self._end_mark_stroke()
         ids = self._target_ids()
         with self.prepared.lock:
             if self.view == "excluded":
@@ -386,7 +370,6 @@ class _Screen:
         self._redraw()
 
     def start_download(self) -> None:
-        self._end_mark_stroke()
         if self.downloading:
             return
         with self.prepared.lock:
