@@ -49,7 +49,7 @@ In Command Prompt the same commands work without the `.\` prefix: `.venv\Scripts
 4. On Search, find the videos and press `Enter` to queue them.
 5. Open Queue and press `Ctrl+R`.
 
-With the default `[content]` profile the finished files are `downloads/<catalog-name>/<id>.mp4`, a separate best-audio file in its original container, `<id>.info.json`, and, when subtitles exist, `<id>.ru.srt`. The catalog name is the JSON file name without the extension.
+With the default `[content]` profile the finished files are `downloads/<catalog-name>/<id>.mp4` and `<id>.info.json`. The video is the best picture with its audio, in mp4, with the thumbnail embedded. Russian subtitles are requested in YouTube's own format and are written when they exist. The catalog name is the JSON file name without the extension.
 
 ## Where the catalog comes from
 
@@ -112,7 +112,7 @@ Equal scores then follow the catalog number, then the id. Case does not matter, 
 
 ### Marks
 
-`Ctrl+Space` toggles `*` on the row under the cursor. `Ctrl+A` marks every visible row on the current tab. If those rows are already marked, `Ctrl+A` clears only them. A finished row cannot be marked. Marks are remembered by id and survive a tab change, but a command only sees the marks that are on screen after the search.
+`Shift+Up` and `Shift+Down` toggle `*` on the row under the cursor, then move one row. `Shift+Up` steps up. `Shift+Down` and `Insert` step down. On the edge of the list the cursor stays, and the same key toggles that row again. `Ctrl+A` marks every visible row on the current tab. If those rows are already marked, `Ctrl+A` clears only them. A finished row cannot be marked. On Done these keys only move the cursor. Up, Down, Page Up, and Page Down do not change marks. Marks are remembered by id and survive a tab change, but a command only sees the marks that are on screen after the search. There is no `Ctrl+Space`. The hints say `Shift+Up/Down: Mark` and `Insert: Mark`.
 
 ### Keys
 
@@ -121,7 +121,8 @@ Equal scores then follow the catalog number, then the id. Case does not matter, 
 | Up, Down | every tab | move the cursor by one row |
 | Page Up, Page Down | every tab | move the cursor by 10 rows |
 | Tab, Shift+Tab | every tab | next tab, previous tab |
-| Ctrl+Space | except Done | mark the row |
+| Shift+Up, Shift+Down | except Done | toggle the mark, then move one row |
+| Insert | except Done | toggle the mark, then move down |
 | Ctrl+A | except Done | mark the visible rows, or clear them |
 | Enter | Search | insert at the front of the queue |
 | Ctrl+E | Search | move to Excluded |
@@ -145,7 +146,7 @@ Typical texts: `Queue is empty`, `Nothing selected in [content]`, `Not found in 
 
 ### Source picker
 
-Above `SELECT A SOURCE` sits a frame, `YTDL | <version>`. The `SELECT A SOURCE` title is drawn like a tab badge. The active row has no background and a `>` prefix. The colors are `source_header`, `source_active`, `source_open`, and `source_quit`.
+Above `SELECT A SOURCE` sits a rounded frame, `YTDL | <version>`, with one space on each side of that text. `YTDL` is white. The `|` and the version are gray. The outline uses `source_header`, the same color as the fill of the `SELECT A SOURCE` badge. The text cursor is hidden. The badge is drawn like a tab label. The active row has no background and a `>` prefix. The other picker colors are `source_active`, `source_open`, and `source_quit`.
 
 ## Catalog
 
@@ -202,30 +203,24 @@ The head of the saved queue is downloaded, one video at a time, including videos
 
 While a download runs, the catalog folder holds `pid` and `.lock` with the process id. A second launch of the same catalog gets `download already running`. A dead process does not keep those files: the next start checks whether the pid is alive.
 
-While a video downloads, its status is `downloading`. It moves to `done` and leaves the queue when every file `[content]` requires is present and non-empty. The default profile requires `<id>.mp4`, a separate audio file, and `<id>.info.json`. If the previous process died halfway, the next launch treats a finished set of files as `done` and puts an unfinished video back at the front of the queue.
+While a video downloads, its status is `downloading`. It moves to `done` and leaves the queue when every file `[content]` requires is present and non-empty. The default profile requires `<id>.mp4` and `<id>.info.json`. Subtitles are requested, and a video still counts as done when YouTube has none. If the previous process died halfway, the next launch treats a finished set of files as `done` and puts an unfinished video back at the front of the queue.
 
 ### What yt-dlp is called with
 
-`[content]` builds the arguments. The default is an mp4 of the best video with its audio, a separate best-audio file in the original container, Russian subtitles, an embedded thumbnail, and `<id>.info.json`:
+`[content]` builds the arguments. The defaults are one call: an mp4 of the best video with its audio, an embedded thumbnail, Russian subtitles in YouTube's format, and `<id>.info.json`:
 
 ```text
 yt-dlp -f bv*+ba/b --merge-output-format mp4
-  -x --audio-format best --keep-video
-  --write-subs --write-auto-subs --sub-langs ru --convert-subs srt
-  --embed-thumbnail --write-info-json
+  --embed-thumbnail
+  --write-subs --write-auto-subs --sub-langs ru
+  --write-info-json
   -o <folder>/%(id)s.%(ext)s --continue --retries 10 --fragment-retries 10
   --download-archive <folder>/archive.txt <id>
 ```
 
-`video` writes `<id>.mp4` and always includes audio, except when it is `false`. `best` is `bv*+ba/b`. A number is a height cap, so `1080` is `bv*[height<=1080]+ba/b[height<=1080]`. The soundtrack in that file follows the chosen video quality.
+A separate audio file stays off until `[content.audio].file` is true. When that file is on and the video already contains audio, the same call adds `-x --audio-format <container> --keep-video`. Audio without a video file, or a video file that has no audio of its own, is a second call: `-f ba/b -x --audio-format best|m4a|mp3|opus`. With neither video nor a separate audio file, the call uses `--skip-download`. Subtitles, a cover file, and `<id>.info.json` are still requested. The sections, containers, and what counts as done are under Config.
 
-`audio` writes a separate file of the best audio and only chooses the container. `origin` leaves the original container (`--audio-format best`). `m4a`, `mp3`, and `opus` convert to that container. `false` writes no separate audio file. When video and audio are both on, the same call adds `-x --audio-format <container> --keep-video`, so the mp4 stays. Audio alone is `-f ba/b -x --audio-format best|m4a|mp3|opus`. With video and audio both off, the call uses `--skip-download`, and subtitles and metadata are still requested. An unknown audio value, including the old `best`, leaves `origin`.
-
-Subtitles, when languages are set, use `--write-subs --write-auto-subs --sub-langs <langs> --convert-subs srt`. A video or audio download still succeeds when yt-dlp finds no subtitles. Subtitles alone count as success only when a non-empty `<id>*.srt` is written.
-
-Metadata writes `<id>.info.json`. With a media file it also embeds the thumbnail. Without a media file it writes the thumbnail next to the other files, and success requires the json. The picture itself is optional.
-
-If every `[content]` key is off, the queue does not start. The screen and the terminal say `Nothing selected in [content]`, and `start` exits with code 2.
+If nothing in `[content]` is selected, the queue does not start. The screen and the terminal say `Nothing selected in [content]`, and `start` exits with code 2.
 
 `--continue` resumes a partial file. When a required file is missing, that id is removed from `archive.txt` before the call, so a later change of `[content]` can fetch the new product. When the required files are already present, the archive line stays and yt-dlp skips the id.
 
@@ -254,9 +249,7 @@ For a catalog `data/example.json` and a root `downloads`:
 ```text
 downloads/example/
   acASMkG_LvQ.mp4
-  acASMkG_LvQ.m4a
   acASMkG_LvQ.info.json
-  acASMkG_LvQ.ru.srt
   archive.txt
   download.log
   state.json
@@ -265,7 +258,7 @@ downloads/example/
   stop
 ```
 
-`pid`, `.lock`, and `stop` exist only while they are needed. The files chosen in `[content]` appear as videos finish.
+`pid`, `.lock`, and `stop` exist only while they are needed. A separate audio file, a cover image, and subtitle files appear when those `[content]` sections ask for them.
 
 `download.log` appends `start`, `ok`, `failed`, `pause`, and `stop` lines. A line holds the UTC time, the event, the id, the title, and a short detail. For a pause that detail is the number of seconds. For a stop after a run of failures it is how many failures there were.
 
@@ -303,28 +296,49 @@ Opening a catalog also checks the disk against `[content]`. `done` without the r
 
 `config.toml` is read from the current working directory. A missing file, broken TOML, or an empty key falls back to the default for that setting. An unknown key and a bad color are skipped on their own, and the other colors stay.
 
+Sections are ordered paths, catalog, content, download, screen, colors. The block below is the file in this repository. The tables name the default used when a key is missing.
+
 ```toml
 [paths]
-input = "data/example.json"
+input = "data"
 output = "downloads"
 
 [catalog]
-sort = "desc"
+sort = "ask"
 
-[screen]
-message_seconds = 10
+[content.video]
+file = true
+audio = true
+cover = true
+format = "mp4"
+quality = "best"
 
-[content]
-video = "best"
-audio = "origin"
-subtitles = "ru"
-metadata = true
+[content.audio]
+file = false
+format = "origin"
+quality = "best"
+
+[content.subtitle]
+file = true
+format = "origin"
+langs = "ru"
+
+[content.cover]
+file = false
+format = "origin"
+quality = "best"
+
+[content.info]
+file = true
 
 [download]
 pause_between = 0
 group_size = 10
 group_pause = "2h"
 stop_after_failures = 3
+
+[screen]
+message_seconds = 10
 
 [colors]
 status_data = "ansicyan"
@@ -333,7 +347,8 @@ status_queued = "ansiyellow"
 status_done = "ansigreen"
 status_failed = "ansired"
 status_excluded = "ansimagenta"
-tab_search = "ansicyan"
+status_not_selected = "ansibrightblack"
+tab_search = "ansiwhite"
 tab_queue = "ansiyellow"
 tab_done = "ansigreen"
 tab_failed = "ansired"
@@ -341,9 +356,10 @@ tab_excluded = "ansimagenta"
 row_done = "ansigreen"
 row_undated = "ansimagenta"
 row_mark = "ansiyellow"
-row_number = "#888888"
+row_number = "ansidarkgray"
 hint_key = "ansiwhite"
-hint_common = "#888888"
+hint_action = "ansicyan"
+hint_common = "ansidarkgray"
 hint_add = "ansigreen"
 hint_remove = "ansired"
 hint_exclude = "ansiyellow"
@@ -352,7 +368,7 @@ hint_tab = "ansimagenta"
 hint_stop = "ansired"
 source_header = "ansiyellow"
 source_active = "ansiyellow"
-source_open = "ansigreen"
+source_open = "ansiyellow"
 source_quit = "ansidarkgray"
 ```
 
@@ -364,22 +380,45 @@ source_quit = "ansidarkgray"
 
 ### catalog
 
-`sort` is `asc` or, for any other value, `desc`. The catalog file overrides this key.
-
-### screen
-
-`message_seconds` is how long a message stays visible. `0` leaves it until the next action that clears the line itself. The format is the same as a pause: seconds, `30s`, `5m`, `2h`. The default is 10 seconds.
+`sort` is `asc` or, for any other value, `desc`. The catalog file overrides this key. `ask` in this repository's file is read as `desc`.
 
 ### content
 
-| Key | Default | Meaning |
-| --- | --- | --- |
-| `video` | `best` | `best`, `1080`, `720`, `480`, or `false` |
-| `audio` | `origin` | `origin`, `m4a`, `mp3`, `opus`, or `false`. Best audio, container only |
-| `subtitles` | `ru` | comma-separated language codes, or `false` |
-| `metadata` | `true` | embed the thumbnail and write `<id>.info.json` |
+`[content]` chooses which files to download and what to embed in the video. A missing section or a bad value leaves the default for that field.
 
-`false` and the string `"false"` turn that part off. A bad value leaves the default for that key. A height may be the number `1080` or the string `"1080"`. Language codes are trimmed, lowercased, and joined without spaces. An empty list or an unknown token leaves `ru`. The video container is always mp4, and that file includes audio whenever video is on. `audio` does not change that soundtrack: it adds a separate best-audio file and chooses only its container. `origin` keeps the original container. Subtitles are always srt, including automatic ones.
+| Section | Key | Default | Meaning |
+| --- | --- | --- | --- |
+| `video` | `file` | `true` | write the video file |
+| `video` | `audio` | `true` | include the best audio in that file |
+| `video` | `cover` | `true` | embed the thumbnail |
+| `video` | `format` | `mp4` | `origin`, `mp4`, or `webm` |
+| `video` | `quality` | `best` | `best`, `2160`, `1440`, `1080`, `720`, or `480` |
+| `audio` | `file` | `false` | write a separate best-audio file |
+| `audio` | `format` | `origin` | `origin`, `m4a`, `mp3`, or `opus` |
+| `audio` | `quality` | `best` | `best` only |
+| `subtitle` | `file` | `true` | write subtitles |
+| `subtitle` | `format` | `origin` | `origin`, `vtt`, or `srt` |
+| `subtitle` | `langs` | `ru` | comma-separated language codes |
+| `cover` | `file` | `false` | write the thumbnail as its own file |
+| `cover` | `format` | `origin` | `origin`, `jpg`, `png`, or `webp` |
+| `cover` | `quality` | `best` | `best` only |
+| `info` | `file` | `true` | write `<id>.info.json` |
+
+`[content.video]` writes the video file. `quality` limits picture height only. With `audio = true` the file also gets the best soundtrack, and that soundtrack is not limited by height: `bv*+ba/b`, or `bv*[height<=N]+ba/b[height<=N]`. `audio = false` is picture without sound: `bv*` or `bv*[height<=N]`. `format` sets the container through `--merge-output-format`. `origin` does not override the container. `cover = true` embeds the best thumbnail (`--embed-thumbnail`). While `file` is false, `audio` and `cover` in this section do nothing.
+
+`[content.audio]` writes a separate file of the best audio. `format` chooses the container: `origin` passes `--audio-format best`, and the other values are passed through. `quality` accepts only `best`. When the video file already contains audio, that audio is extracted in the same yt-dlp call with `--keep-video`. When the video has no audio, or there is no video file, the audio file is a second call.
+
+`[content.subtitle]` writes subtitles for the chosen languages, both authored and automatic. `srt` and `vtt` are converted. `origin` leaves YouTube's format. An empty or unparsed `langs`, while `file` is on, adds no subtitle arguments. A missing subtitle does not spoil a video or audio download. When only subtitles were requested, success needs a non-empty file in one of the languages.
+
+`[content.cover]` writes the thumbnail as its own file (`--write-thumbnail`). `jpg`, `png`, and `webp` are converted. This is not the thumbnail embedded in the video.
+
+`[content.info]` writes `<id>.info.json`.
+
+A video becomes `done` when every requested file is on disk: the video (`mp4`, `webm`, or, for `origin`, one of `mp4`, `webm`, and `mkv`), the audio (`m4a`, `mp3`, `opus`, or any audio container for `origin`), the cover image, and `info.json`. The embedded thumbnail is not checked on its own. If no file is selected, the queue does not start and the program says `Nothing selected in [content]`.
+
+When a required file is missing, that id is removed from `archive.txt` before yt-dlp runs.
+
+`false` and the string `"false"` turn a flag off. A height may be the number `1080` or the string `"1080"`. Language codes are trimmed, lowercased, and joined without spaces. An empty list or an unknown token leaves `ru`.
 
 ### download
 
@@ -391,6 +430,10 @@ source_quit = "ansidarkgray"
 | `stop_after_failures` | `3` | stop after this many failures in a row |
 
 `group_size` and `stop_after_failures` are integers greater than zero. A fractional, zero, or negative value leaves the default.
+
+### screen
+
+`message_seconds` is how long a message stays visible. `0` leaves it until the next action that clears the line itself. The format is the same as a pause: seconds, `30s`, `5m`, `2h`. The default is 10 seconds.
 
 ### colors
 
@@ -423,7 +466,7 @@ The prefix says which part of the screen the key paints. The same hue on the cou
 | `hint_start` | `Ctrl+R: Start` |
 | `hint_tab` | the Tab hint |
 | `hint_stop` | `Ctrl+C: Abort` |
-| `source_header` | the source-picker badge |
+| `source_header` | the source-picker badge and the outline of the name frame |
 | `source_active` | the active picker row |
 | `source_open` | `Enter: Open` |
 | `source_quit` | `Ctrl+Q: Quit` on the picker |
