@@ -9,6 +9,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
 from prompt_toolkit.input import create_pipe_input
+from prompt_toolkit.keys import Keys
 from prompt_toolkit.output import DummyOutput
 
 from ytdl.cli import main, resolve_locations, resolve_source
@@ -124,6 +125,94 @@ class CliTests(unittest.TestCase):
             self.assertIn(("class:row_mark", "Video 4"), marked)
             self.assertIn("Enter: Add", search_hint)
             self.assertIn("Ctrl+E: Exclude", search_hint)
+
+    def test_shift_arrows_paint_and_erase_a_stroke(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            entries = [{"id": f"id{number}", "title": f"Video {number}"} for number in range(1, 6)]
+            source = root / "show.json"
+            source.write_text(json.dumps(entries), encoding="utf-8")
+            prepared = prepare(source, root / "downloads")
+            screen = _Screen(prepared)
+
+            screen.shift_move(1)
+            screen.shift_move(1)
+            self.assertEqual(screen.marks, {"id1", "id2"})
+            self.assertEqual(screen.list_index, 2)
+            self.assertIs(screen.mark_stroke, True)
+
+            screen.shift_move(-1)
+            self.assertEqual(screen.marks, {"id1", "id2", "id3"})
+            self.assertEqual(screen.list_index, 1)
+            self.assertIs(screen.mark_stroke, True)
+
+            screen._end_mark_stroke()
+            screen.move(1)
+            self.assertIsNone(screen.mark_stroke)
+            self.assertEqual(screen.list_index, 2)
+
+            screen.shift_move(1)
+            self.assertEqual(screen.marks, {"id1", "id2"})
+            self.assertEqual(screen.list_index, 3)
+            self.assertIs(screen.mark_stroke, False)
+            screen.shift_move(1)
+            self.assertEqual(screen.marks, {"id1", "id2"})
+            self.assertEqual(screen.list_index, 4)
+            self.assertIs(screen.mark_stroke, False)
+
+            screen.marks.clear()
+            screen._end_mark_stroke()
+            screen.list_index = 4
+            screen.shift_move(1)
+            self.assertEqual(screen.list_index, 4)
+            self.assertEqual(screen.marks, {"id5"})
+            screen.shift_move(1)
+            self.assertEqual(screen.list_index, 4)
+            self.assertEqual(screen.marks, {"id5"})
+
+            hint = "".join(part for _style, part in screen.hints())
+            self.assertIn("Shift+Up/Down: Mark", hint)
+            self.assertNotIn("Ctrl+Space", hint)
+            bound = [binding.keys for binding in screen.bindings().bindings]
+            self.assertIn((Keys.ShiftUp,), bound)
+            self.assertIn((Keys.ShiftDown,), bound)
+            self.assertNotIn((Keys.ControlSpace,), bound)
+
+            screen._end_mark_stroke()
+            screen.list_index = 0
+            screen.marks.clear()
+            screen.shift_move(1)
+            screen.buffer.text = "zzz"
+            self.assertIsNone(screen.mark_stroke)
+            self.assertEqual(screen.list_index, 0)
+            screen.buffer.text = ""
+            screen.shift_move(1)
+            screen._cycle(1)
+            self.assertEqual(screen.view, "queue")
+            self.assertIsNone(screen.mark_stroke)
+            self.assertEqual(screen.list_index, 0)
+
+            enqueue(prepared.state, ["id1"])
+            prepared.state.items["id1"].status = "done"
+            queue = _Screen(prepared)
+            queue.view = "queue"
+            queue.shift_move(1)
+            self.assertEqual(queue.marks, set())
+            self.assertEqual(queue.list_index, 0)
+            self.assertIs(queue.mark_stroke, True)
+
+            for item in prepared.state.items.values():
+                item.status = "done"
+            done = _Screen(prepared)
+            done.view = "done"
+            done.shift_move(1)
+            self.assertEqual(done.list_index, 1)
+            self.assertEqual(done.marks, set())
+            self.assertIsNone(done.mark_stroke)
+            done_hint = "".join(part for _style, part in done.hints())
+            self.assertIn("Ctrl+Q: Quit", done_hint)
+            self.assertNotIn("Shift+Up/Down", done_hint)
+            self.assertNotIn("Ctrl+Space", done_hint)
 
     def test_undated_titles_use_the_excluded_color(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
