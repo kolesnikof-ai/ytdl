@@ -231,6 +231,11 @@ class _Screen:
             screen.shift_move(1)
             _invalidate(event)
 
+        @bindings.add("insert")
+        def _insert(event: object) -> None:
+            screen.shift_move(1)
+            _invalidate(event)
+
         @bindings.add("tab")
         def _tab(event: object) -> None:
             screen._cycle(1)
@@ -506,6 +511,7 @@ class _Screen:
             first = _mono_hints(
                 (
                     ("Shift+Up/Down", "Mark"),
+                    ("Insert", "Mark"),
                     ("Ctrl+A", "Mark/Clear All"),
                     ("Ctrl+Q", "Quit"),
                 )

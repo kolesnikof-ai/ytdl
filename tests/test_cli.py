@@ -163,11 +163,20 @@ class CliTests(unittest.TestCase):
 
             hint = "".join(part for _style, part in screen.hints())
             self.assertIn("Shift+Up/Down: Mark", hint)
+            self.assertIn("Insert: Mark", hint)
             self.assertNotIn("Ctrl+Space", hint)
-            bound = [binding.keys for binding in screen.bindings().bindings]
+            bindings = screen.bindings().bindings
+            bound = [binding.keys for binding in bindings]
             self.assertIn((Keys.ShiftUp,), bound)
             self.assertIn((Keys.ShiftDown,), bound)
+            self.assertIn((Keys.Insert,), bound)
             self.assertNotIn((Keys.ControlSpace,), bound)
+            screen.list_index = 0
+            screen.marks = set()
+            insert = next(binding for binding in bindings if binding.keys == (Keys.Insert,))
+            insert.handler(object())
+            self.assertEqual(screen.marks, {"id1"})
+            self.assertEqual(screen.list_index, 1)
 
             enqueue(prepared.state, ["id1"])
             prepared.state.items["id1"].status = "done"
@@ -185,9 +194,14 @@ class CliTests(unittest.TestCase):
             done.shift_move(1)
             self.assertEqual(done.list_index, 1)
             self.assertEqual(done.marks, set())
+            insert = next(binding for binding in done.bindings().bindings if binding.keys == (Keys.Insert,))
+            insert.handler(object())
+            self.assertEqual(done.list_index, 2)
+            self.assertEqual(done.marks, set())
             done_hint = "".join(part for _style, part in done.hints())
             self.assertIn("Ctrl+Q: Quit", done_hint)
             self.assertNotIn("Shift+Up/Down", done_hint)
+            self.assertNotIn("Insert", done_hint)
             self.assertNotIn("Ctrl+Space", done_hint)
 
     def test_undated_titles_use_the_excluded_color(self) -> None:
