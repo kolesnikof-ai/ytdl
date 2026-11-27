@@ -1,43 +1,9 @@
-[colors]
-status_data = "ansicyan"
-status_total = "ansiwhite"
-status_queued = "ansiyellow"
-status_done = "ansigreen"
-status_failed = "ansired"
-status_excluded = "ansimagenta"
-status_not_selected = "ansibrightblack"
-tab_search = "ansiwhite"
-tab_queue = "ansiyellow"
-tab_done = "ansigreen"
-tab_failed = "ansired"
-tab_excluded = "ansimagenta"
-row_done = "ansigreen"
-row_undated = "ansimagenta"
-row_mark = "ansiyellow"
-row_number = "ansidarkgray"
-hint_key = "ansiwhite"
-hint_action = "ansicyan"
-hint_common = "ansidarkgray"
-hint_add = "ansigreen"
-hint_remove = "ansired"
-hint_exclude = "ansiyellow"
-hint_start = "ansigreen"
-hint_tab = "ansimagenta"
-hint_stop = "ansired"
-source_header = "ansiyellow"
-source_active = "ansiyellow"
-source_open = "ansiyellow"
-source_quit = "ansidarkgray"
-
 [paths]
 input = "data"
 output = "downloads"
 
 [catalog]
 sort = "ask"
-
-[screen]
-message_seconds = 10
 
 [content.video]
 file = true
@@ -69,3 +35,37 @@ pause_between = 0
 group_size = 10
 group_pause = "2h"
 stop_after_failures = 3
+
+[screen]
+message_seconds = 10
+
+[colors]
+status_data = "ansicyan"
+status_total = "ansiwhite"
+status_queued = "ansiyellow"
+status_done = "ansigreen"
+status_failed = "ansired"
+status_excluded = "ansimagenta"
+status_not_selected = "ansibrightblack"
+tab_search = "ansiwhite"
+tab_queue = "ansiyellow"
+tab_done = "ansigreen"
+tab_failed = "ansired"
+tab_excluded = "ansimagenta"
+row_done = "ansigreen"
+row_undated = "ansimagenta"
+row_mark = "ansiyellow"
+row_number = "ansidarkgray"
+hint_key = "ansiwhite"
+hint_action = "ansicyan"
+hint_common = "ansidarkgray"
+hint_add = "ansigreen"
+hint_remove = "ansired"
+hint_exclude = "ansiyellow"
+hint_start = "ansigreen"
+hint_tab = "ansimagenta"
+hint_stop = "ansired"
+source_header = "ansiyellow"
+source_active = "ansiyellow"
+source_open = "ansiyellow"
+source_quit = "ansidarkgray"
