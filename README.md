@@ -1,6 +1,6 @@
 # YTDL - batch downloader for YouTube
 
-Version 0.1.0
+Version 1.0.0
 
 ![Search tab with the catalog list, counters, and the search field](img/screenshot.webp)
 
