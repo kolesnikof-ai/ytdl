@@ -120,7 +120,7 @@ def choose_source(paths: list[Path]) -> Path | None:
         _exit(event)
 
     app = Application(
-        layout=Layout(Window(FormattedTextControl(fragments))),
+        layout=Layout(Window(FormattedTextControl(fragments), always_hide_cursor=True)),
         key_bindings=bindings,
         full_screen=True,
         mouse_support=False,
