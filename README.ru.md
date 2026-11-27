@@ -1,5 +1,7 @@
 # YTDL - пакетный загрузчик для YouTube
 
+Версия 0.1.0
+
 ![Вкладка Search со списком каталога, счётчиками и полем поиска](img/screenshot.webp)
 
 [English version](README.md)
@@ -143,7 +145,7 @@ Tab переключает вкладки вперёд: Search, Queue, Done, Fai
 
 ### Выбор источника
 
-Заголовок `SELECT A SOURCE` оформлен как метка вкладки. Активная строка не имеет фона и предваряется префиксом `>`. Цвета: `source_header`, `source_active`, `source_open`, `source_quit`.
+Над `SELECT A SOURCE` стоит рамка `YTDL | <версия>`. Заголовок `SELECT A SOURCE` оформлен как метка вкладки. Активная строка не имеет фона и предваряется префиксом `>`. Цвета: `source_header`, `source_active`, `source_open`, `source_quit`.
 
 ## Каталог
 

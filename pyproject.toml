@@ -1,6 +1,6 @@
 [project]
 name = "ytdl"
-version = "0.1.0"
+dynamic = ["version"]
 description = "Batch YouTube downloader driven by yt-dlp"
 requires-python = ">=3.11"
 dependencies = ["prompt_toolkit>=3.0.50"]
@@ -14,3 +14,6 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
 packages = ["ytdl"]
+
+[tool.setuptools.dynamic]
+version = {attr = "ytdl.__version__"}

@@ -1,5 +1,7 @@
 # YTDL - batch downloader for YouTube
 
+Version 0.1.0
+
 ![Search tab with the catalog list, counters, and the search field](img/screenshot.webp)
 
 [Русская версия](README.ru.md)
@@ -143,7 +145,7 @@ Typical texts: `Queue is empty`, `Nothing selected in [content]`, `Not found in 
 
 ### Source picker
 
-The `SELECT A SOURCE` title is drawn like a tab badge. The active row has no background and a `>` prefix. The colors are `source_header`, `source_active`, `source_open`, and `source_quit`.
+Above `SELECT A SOURCE` sits a frame, `YTDL | <version>`. The `SELECT A SOURCE` title is drawn like a tab badge. The active row has no background and a `>` prefix. The colors are `source_header`, `source_active`, `source_open`, and `source_quit`.
 
 ## Catalog
 

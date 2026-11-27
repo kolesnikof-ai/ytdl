@@ -14,6 +14,7 @@ from prompt_toolkit.layout.containers import ConditionalContainer, HSplit, VSpli
 from prompt_toolkit.layout.controls import BufferControl, FormattedTextControl
 from prompt_toolkit.styles import Style
 
+from ytdl import __version__
 from ytdl.library import Prepared
 from ytdl.progress import render_progress
 from ytdl.runner import ProcessSlot, clear_stop, human_error, missing_tools, request_stop, run_queue
@@ -46,6 +47,23 @@ _VIEW_TITLES = {
     "failed": "Failed",
 }
 _MARKABLE = {"search", "queue", "excluded", "failed"}
+_APP_NAME = "YTDL"
+
+
+def source_banner(version: str) -> list[tuple[str, str]]:
+    """Rounded plate: one space on each side of ``YTDL | version``."""
+    inner = f" {_APP_NAME} | {version} "
+    rule = "─" * len(inner)
+    return [
+        ("class:app_border", f"╭{rule}╮\n"),
+        ("class:app_border", "│"),
+        ("", " "),
+        ("class:app_name", _APP_NAME),
+        ("class:app_version", f" | {version}"),
+        ("", " "),
+        ("class:app_border", "│\n"),
+        ("class:app_border", f"╰{rule}╯\n"),
+    ]
 
 
 def run_session(prepared: Prepared) -> int:
@@ -61,7 +79,12 @@ def choose_source(paths: list[Path]) -> Path | None:
     chosen: list[Path | None] = [None]
 
     def fragments() -> list[tuple[str, str]]:
-        lines = [("class:header_source", " SELECT A SOURCE "), ("", "\n\n")]
+        lines = [
+            *source_banner(__version__),
+            ("", "\n"),
+            ("class:header_source", " SELECT A SOURCE "),
+            ("", "\n\n"),
+        ]
         for row, path in enumerate(paths):
             style = "class:source_active" if row == index else ""
             prefix = "> " if row == index else "  "
@@ -824,6 +847,9 @@ def _style(colors: dict[str, str] | None = None) -> Style:
             "message_done": f"bold reverse {style_token(palette['tab_done'])}",
             "message_info": f"bold reverse {style_token(palette['tab_search'])}",
             "message_text": "fg:ansiwhite",
+            "app_border": "fg:#c084fc",
+            "app_name": "fg:ansiwhite",
+            "app_version": "fg:#888888",
         }
     )
     return Style.from_dict(rules)
