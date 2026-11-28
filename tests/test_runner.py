@@ -5,7 +5,7 @@ import time
 import unittest
 from pathlib import Path
 
-from ytdl.library import acquire_lock, release_lock
+from ytdl.library import acquire_lock, meta_dir, release_lock
 from ytdl.runner import (
     build_argv,
     build_argvs,
@@ -74,7 +74,7 @@ class RunnerTests(unittest.TestCase):
                 "--fragment-retries",
                 "10",
                 "--download-archive",
-                str(out / "archive.txt"),
+                str(out / ".ytdl" / "archive.txt"),
                 "abc",
             ],
         )
@@ -245,7 +245,7 @@ class RunnerTests(unittest.TestCase):
             self.assertEqual(result, "failures")
             self.assertEqual(len(calls), 3)
             self.assertIn("ddd", state.queue)
-            log = (out / "download.log").read_text(encoding="utf-8")
+            log = (out / ".ytdl" / "download.log").read_text(encoding="utf-8")
             self.assertIn("failures in a row", log)
 
     def test_pending_videos_outside_the_queue_are_not_downloaded(self) -> None:
@@ -425,11 +425,12 @@ class RunnerTests(unittest.TestCase):
     def test_missing_product_is_dropped_from_the_archive(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             out = Path(raw)
-            (out / "archive.txt").write_text("youtube aaa\nyoutube bbb\n", encoding="utf-8")
+            meta_dir(out).mkdir()
+            (meta_dir(out) / "archive.txt").write_text("youtube aaa\nyoutube bbb\n", encoding="utf-8")
             seen: list[str] = []
 
             def popen(_argv: list[str], **_kwargs: object) -> FakeProcess:
-                seen.append((out / "archive.txt").read_text(encoding="utf-8"))
+                seen.append((meta_dir(out) / "archive.txt").read_text(encoding="utf-8"))
                 _ready(out, "aaa")
                 return FakeProcess("done\n", 0)
 
@@ -477,11 +478,14 @@ class RunnerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as raw:
             out = Path(raw)
             acquire_lock(out)
+            self.assertTrue((meta_dir(out) / ".lock").is_file())
+            self.assertFalse((out / ".lock").exists())
             with self.assertRaises(RuntimeError):
                 acquire_lock(out)
             release_lock(out)
             acquire_lock(out)
             release_lock(out)
+            self.assertFalse((meta_dir(out) / ".lock").exists())
 
     def _run_case(
         self,

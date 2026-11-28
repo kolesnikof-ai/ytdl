@@ -11,6 +11,8 @@ from ytdl.sources import Video, load_source, order_catalog
 from ytdl.state import State, load_state, reconcile, save_state
 from ytdl.theme import load_content_settings
 
+META_DIR = ".ytdl"
+
 
 @dataclass
 class Prepared:
@@ -26,7 +28,7 @@ def prepare(source: Path, out_root: Path, *, sort: str = "desc") -> Prepared:
     catalog = load_source(source)
     videos = order_catalog(catalog.videos, catalog.sort or sort)
     out_dir = out_root / source.stem
-    path = out_dir / "state.json"
+    path = meta_dir(out_dir) / "state.json"
     state = load_state(path, source.name)
     alive = running_pid(out_dir) is not None
     if reconcile(state, videos, out_dir, pid_is_alive=alive, content=load_content_settings()):
@@ -64,16 +66,18 @@ def pid_alive(pid: int) -> bool:
     return True
 
 
+def meta_dir(out_dir: Path) -> Path:
+    return out_dir / META_DIR
+
+
 def running_pid(out_dir: Path) -> int | None:
-    for name in ("pid", ".lock"):
-        pid = read_pid(out_dir / name)
-        if pid is not None and pid_alive(pid):
-            return pid
-    return None
+    return _pid_in(meta_dir(out_dir))
 
 
 def acquire_lock(out_dir: Path) -> None:
-    out_dir.mkdir(parents=True, exist_ok=True)
+    if running_pid(out_dir) is not None:
+        raise RuntimeError("download already running")
+    meta_dir(out_dir).mkdir(parents=True, exist_ok=True)
     try:
         _create_lock(out_dir)
     except FileExistsError:
@@ -87,8 +91,9 @@ def acquire_lock(out_dir: Path) -> None:
 
 
 def release_lock(out_dir: Path) -> None:
+    directory = meta_dir(out_dir)
     for name in ("pid", ".lock"):
-        path = out_dir / name
+        path = directory / name
         pid = read_pid(path)
         if pid is None or pid == os.getpid():
             path.unlink(missing_ok=True)
@@ -98,21 +103,32 @@ def _create_lock(out_dir: Path) -> None:
     if running_pid(out_dir) is not None:
         raise RuntimeError("download already running")
     _drop_dead_pid_files(out_dir)
-    lock_path = out_dir / ".lock"
+    directory = meta_dir(out_dir)
+    directory.mkdir(parents=True, exist_ok=True)
+    lock_path = directory / ".lock"
     fd = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
     try:
         os.write(fd, f"{os.getpid()}\n".encode())
     finally:
         os.close(fd)
-    (out_dir / "pid").write_text(f"{os.getpid()}\n", encoding="utf-8")
+    (directory / "pid").write_text(f"{os.getpid()}\n", encoding="utf-8")
 
 
 def _drop_dead_pid_files(out_dir: Path) -> None:
+    directory = meta_dir(out_dir)
     for name in (".lock", "pid"):
-        path = out_dir / name
+        path = directory / name
         if not path.exists():
             continue
         pid = read_pid(path)
         if pid is not None and pid_alive(pid):
             continue
         path.unlink(missing_ok=True)
+
+
+def _pid_in(directory: Path) -> int | None:
+    for name in ("pid", ".lock"):
+        pid = read_pid(directory / name)
+        if pid is not None and pid_alive(pid):
+            return pid
+    return None

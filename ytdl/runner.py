@@ -11,7 +11,7 @@ import threading
 from collections.abc import Callable
 from pathlib import Path
 
-from ytdl.library import acquire_lock, release_lock
+from ytdl.library import acquire_lock, meta_dir, release_lock
 from ytdl.state import Item, State, artifacts_ready, now, save_state
 from ytdl.theme import ContentSettings, DownloadSettings, load_content_settings, load_download_settings
 
@@ -99,7 +99,7 @@ def _command(video_id: str, out_dir: Path, options: list[str]) -> list[str]:
         "--fragment-retries",
         "10",
         "--download-archive",
-        str(out_dir / "archive.txt"),
+        str(meta_dir(out_dir) / "archive.txt"),
         video_id,
     ]
 
@@ -173,7 +173,7 @@ def _cover_file_args(content: ContentSettings) -> list[str]:
 
 def release_archive(out_dir: Path, video_id: str) -> None:
     """Drop one id from yt-dlp's archive so a missing product can be fetched again."""
-    path = out_dir / "archive.txt"
+    path = meta_dir(out_dir) / "archive.txt"
     if not path.is_file():
         return
     try:
@@ -254,7 +254,7 @@ def tail_error(text: str, limit: int = 500) -> str:
 
 
 def stop_path(out_dir: Path) -> Path:
-    return out_dir / "stop"
+    return meta_dir(out_dir) / "stop"
 
 
 def stop_requested(out_dir: Path) -> bool:
@@ -262,8 +262,9 @@ def stop_requested(out_dir: Path) -> bool:
 
 
 def request_stop(out_dir: Path) -> None:
-    out_dir.mkdir(parents=True, exist_ok=True)
-    stop_path(out_dir).write_text("stop\n", encoding="utf-8")
+    path = stop_path(out_dir)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("stop\n", encoding="utf-8")
 
 
 def clear_stop(out_dir: Path) -> None:
@@ -300,7 +301,7 @@ def run_queue(
     if not profile.selected:
         return "unconfigured"
     out_dir.mkdir(parents=True, exist_ok=True)
-    log_file = out_dir / "download.log"
+    log_file = meta_dir(out_dir) / "download.log"
     acquired = False
     current_id: str | None = None
     try:

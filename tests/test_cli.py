@@ -73,6 +73,40 @@ class CliTests(unittest.TestCase):
                 main(["--source", str(source), "--out", str(out), "start"])
             self.assertIn("Queue is empty", stdout.getvalue())
 
+    def test_prepare_loads_state_from_ytdl(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            source = root / "show.json"
+            source.write_text('[{"id": "aaa", "title": "One"}]', encoding="utf-8")
+            folder = root / "downloads" / "show"
+            folder.mkdir(parents=True)
+            state_path = folder / ".ytdl" / "state.json"
+            state_path.parent.mkdir()
+            state_path.write_text(
+                json.dumps(
+                    {
+                        "source": "show.json",
+                        "queue": ["aaa"],
+                        "items": {
+                            "aaa": {
+                                "status": "queued",
+                                "attempts": 0,
+                                "error": None,
+                                "updated_at": "2020-01-01T00:00:00+00:00",
+                            }
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            (folder / "state.json").write_text('{"queue": ["bbb"]}\n', encoding="utf-8")
+            (folder / "clip.mp4").write_bytes(b"x")
+            prepared = prepare(source, root / "downloads")
+            self.assertEqual(prepared.state_path, state_path)
+            self.assertEqual(prepared.state.queue, ["aaa"])
+            self.assertEqual((folder / "state.json").read_text(encoding="utf-8"), '{"queue": ["bbb"]}\n')
+            self.assertTrue((folder / "clip.mp4").is_file())
+
     def test_missing_source_and_ambiguous_directory(self) -> None:
         stderr = io.StringIO()
         with redirect_stderr(stderr):
