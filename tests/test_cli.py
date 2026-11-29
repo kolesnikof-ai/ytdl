@@ -107,6 +107,26 @@ class CliTests(unittest.TestCase):
             self.assertEqual((folder / "state.json").read_text(encoding="utf-8"), '{"queue": ["bbb"]}\n')
             self.assertTrue((folder / "clip.mp4").is_file())
 
+    def test_prepare_marks_archived_ids_done(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            source = root / "show.json"
+            source.write_text(
+                '[{"id": "aaa", "title": "One"}, {"id": "bbb", "title": "Two"}]',
+                encoding="utf-8",
+            )
+            folder = root / "downloads" / "show"
+            meta = folder / ".ytdl"
+            meta.mkdir(parents=True)
+            (meta / "archive.txt").write_text("youtube aaa\n", encoding="utf-8")
+            (folder / "archive.txt").write_text("youtube bbb\n", encoding="utf-8")
+            (folder / "bbb.mp4").write_bytes(b"x")
+            prepared = prepare(source, root / "downloads")
+            self.assertEqual(prepared.state.items["aaa"].status, "done")
+            self.assertEqual(prepared.state.items["bbb"].status, "pending")
+            self.assertEqual(prepared.state.queue, [])
+            self.assertTrue((meta / "state.json").is_file())
+
     def test_missing_source_and_ambiguous_directory(self) -> None:
         stderr = io.StringIO()
         with redirect_stderr(stderr):

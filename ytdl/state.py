@@ -12,6 +12,7 @@ from ytdl.sources import Video
 from ytdl.theme import ContentSettings
 
 STATUSES = ("pending", "queued", "downloading", "done", "failed", "excluded")
+META_DIR = ".ytdl"
 
 
 def now() -> str:
@@ -129,15 +130,16 @@ def reconcile(
     out_dir: Path,
     *,
     pid_is_alive: bool,
-    content: ContentSettings | None = None,
 ) -> bool:
-    """Align stored rows with the catalog and with the files [content] expects.
+    """Align stored rows with the catalog and with ``.ytdl``.
 
     The queue is the list the user built. A date filter does not remove
     those ids. Rows outside the current catalog keep their status and
     their place, and show again when the catalog includes them.
+
+    An id in ``.ytdl/archive.txt`` is done. A stored ``done`` stays done.
+    Files in the download folder are not inspected.
     """
-    profile = content if content is not None else ContentSettings()
     changed = False
     for video in videos:
         current = state.items.get(video.id)
@@ -158,24 +160,20 @@ def reconcile(
         state.queue = queue
         changed = True
 
-    if profile.selected:
-        for item in list(state.items.values()):
-            has_file = artifacts_ready(out_dir, item.id, profile)
-            if item.status == "done" and not has_file:
-                _set_status(item, "pending")
-                item.error = None
-                changed = True
-                changed = _drop(state, item.id) or changed
-            elif item.status == "downloading" and has_file:
-                _set_status(item, "done")
-                item.error = None
-                changed = True
-                changed = _drop(state, item.id) or changed
-            elif item.status == "downloading" and not has_file and not pid_is_alive:
-                _set_status(item, "queued")
-                changed = True
-                _drop(state, item.id)
-                state.queue.insert(0, item.id)
+    archived = archive_ids(out_dir)
+    for item in list(state.items.values()):
+        if item.id in archived and item.status not in {"done", "excluded"}:
+            if item.status == "downloading" and pid_is_alive:
+                continue
+            _set_status(item, "done")
+            item.error = None
+            changed = True
+            changed = _drop(state, item.id) or changed
+        elif item.status == "downloading" and item.id not in archived and not pid_is_alive:
+            _set_status(item, "queued")
+            changed = True
+            _drop(state, item.id)
+            state.queue.insert(0, item.id)
 
     for video_id in list(state.queue):
         item = state.items.get(video_id)
@@ -393,6 +391,26 @@ _VIDEO_EXTS = {"mp4", "webm", "mkv"}
 _AUDIO_EXTS = {"m4a", "webm", "opus", "ogg", "mp3", "aac", "flac", "wav", "mka"}
 _COVER_EXTS = {"jpg", "jpeg", "png", "webp"}
 _SUBTITLE_EXTS = {"srt", "vtt", "ass", "srv3", "ttml"}
+
+
+def archive_ids(out_dir: Path) -> set[str]:
+    """Ids recorded by yt-dlp in ``.ytdl/archive.txt``.
+
+    The download folder itself is not read. A missing archive is an empty set.
+    """
+    path = out_dir / META_DIR / "archive.txt"
+    if not path.is_file():
+        return set()
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return set()
+    found: set[str] = set()
+    for line in text.splitlines():
+        parts = line.split()
+        if parts:
+            found.add(parts[-1])
+    return found
 
 
 def artifacts_ready(out_dir: Path, video_id: str, content: ContentSettings) -> bool:

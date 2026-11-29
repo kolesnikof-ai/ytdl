@@ -31,7 +31,7 @@ def video(n: int, video_id: str, title: str = "Title") -> Video:
 
 
 class StateTests(unittest.TestCase):
-    def test_reconcile_new_done_and_interrupted(self) -> None:
+    def test_reconcile_restores_archive_and_interrupted(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             out = Path(raw)
             videos = [video(1, "aaa", "One"), video(2, "bbb", "Two"), video(3, "ccc", "Three")]
@@ -45,21 +45,24 @@ class StateTests(unittest.TestCase):
                 status="downloading",
             )
             state.queue.append("ccc")
-            (out / "ddd-ignored").write_text("x", encoding="utf-8")
-            (out / "bbb.mp4").write_bytes(b"")
+            (out / "aaa.mp4").write_bytes(b"video")
+            (out / "archive.txt").write_text("youtube aaa\n", encoding="utf-8")
             self.assertTrue(reconcile(state, videos, out, pid_is_alive=False))
             self.assertEqual(state.items["aaa"].status, "pending")
             self.assertNotIn("aaa", state.queue)
-            self.assertEqual(state.items["bbb"].status, "pending")
+            self.assertEqual(state.items["bbb"].status, "done")
             self.assertNotIn("bbb", state.queue)
             self.assertEqual(state.items["ccc"].status, "queued")
             self.assertEqual(state.queue[0], "ccc")
-            (out / "ccc.mp4").write_bytes(b"video")
-            (out / "ccc.info.json").write_text("{}", encoding="utf-8")
-            state.items["ccc"].status = "downloading"
-            reconcile(state, videos, out, pid_is_alive=False)
+            meta = out / ".ytdl"
+            meta.mkdir()
+            (meta / "archive.txt").write_text("youtube aaa\nyoutube ccc\n", encoding="utf-8")
+            self.assertTrue(reconcile(state, videos, out, pid_is_alive=False))
+            self.assertEqual(state.items["aaa"].status, "done")
+            self.assertEqual(state.items["aaa"].attempts, 0)
             self.assertEqual(state.items["ccc"].status, "done")
             self.assertNotIn("ccc", state.queue)
+            self.assertEqual(state.queue, [])
 
     def test_reconcile_keeps_manual_queue_outside_the_catalog(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
@@ -97,28 +100,14 @@ class StateTests(unittest.TestCase):
             self.assertEqual(state.items["later"].n, 8)
             self.assertEqual(counts(wider, state)["queued"], 3)
 
-    def test_reconcile_accepts_audio_without_mp4(self) -> None:
+    def test_reconcile_keeps_done_without_files_in_the_download_folder(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             out = Path(raw)
-            profile = ContentSettings(
-                video_file=False,
-                audio_file=True,
-                audio_format="m4a",
-                subtitle_file=False,
-                cover_file=False,
-                info_file=False,
-                video_cover=False,
-            )
             state = empty_state("show.json")
-            state.items["aaa"] = Item(id="aaa", n=1, title="One", status="done")
-            (out / "aaa.m4a").write_bytes(b"audio")
-            reconcile(state, [video(1, "aaa", "One")], out, pid_is_alive=False, content=profile)
+            state.items["aaa"] = Item(id="aaa", n=1, title="One", status="done", attempts=3)
+            self.assertFalse(reconcile(state, [video(1, "aaa", "One")], out, pid_is_alive=False))
             self.assertEqual(state.items["aaa"].status, "done")
-            (out / "aaa.m4a").unlink()
-            self.assertTrue(
-                reconcile(state, [video(1, "aaa", "One")], out, pid_is_alive=False, content=profile)
-            )
-            self.assertEqual(state.items["aaa"].status, "pending")
+            self.assertEqual(state.items["aaa"].attempts, 3)
 
     def test_artifacts_follow_each_selected_part(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
