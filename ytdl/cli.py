@@ -12,7 +12,7 @@ from ytdl.library import Prepared, prepare
 from ytdl.runner import ProcessSlot, missing_tools, request_stop, run_queue
 from ytdl.session import choose_source, run_session
 from ytdl.sources import list_sources
-from ytdl.theme import load_catalog_sort, load_content_settings, load_paths
+from ytdl.theme import load_catalog_sort, load_paths
 from ytdl.state import (
     Item,
     clear_queue,
@@ -100,7 +100,12 @@ def _main(argv: list[str]) -> int:
     selected = resolve_source(source, data_dir, interactive=interactive)
     if selected is None:
         return 0
-    prepared = prepare(selected, out_root, sort=load_catalog_sort())
+    prepared = prepare(
+        selected,
+        out_root,
+        sort=load_catalog_sort(),
+        honor_catalog_output=out_flag is None,
+    )
     if args.command in {None, ""}:
         return run_session(prepared)
     if args.command == "start":
@@ -139,7 +144,7 @@ def _download(prepared: Prepared, limit: int | None) -> int:
         if not prepared.state.queue:
             print("Queue is empty")
             return 0
-    if not load_content_settings().selected:
+    if not prepared.content.selected:
         print("Nothing selected in [content]", file=sys.stderr)
         return 2
     missing = missing_tools()
@@ -167,6 +172,7 @@ def _download(prepared: Prepared, limit: int | None) -> int:
             process_slot=slot,
             on_item=_print_item,
             on_progress=lambda line: print(line, flush=True),
+            content=prepared.content,
         )
     finally:
         signal.signal(signal.SIGINT, previous)

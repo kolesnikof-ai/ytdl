@@ -20,6 +20,8 @@ class Video:
 class Catalog:
     videos: list[Video]
     sort: str | None = None
+    output: Path | None = None
+    content: dict[str, object] | None = None
 
 
 def list_sources(data_dir: Path) -> list[Path]:
@@ -34,18 +36,24 @@ def load_source(path: Path) -> Catalog:
         return Catalog(videos=_parse_videos(path, raw))
     if not isinstance(raw, dict):
         raise ValueError(f"{path}: catalog must be a JSON array or object")
-    videos = raw.get("videos")
+    raw_object: dict[str, object] = raw
+    videos = raw_object.get("videos")
     if not isinstance(videos, list):
         raise ValueError(f"{path}: videos must be a JSON array")
-    start = _parse_bound(raw.get("from"), "from", str(path)) if "from" in raw else None
-    end = _parse_bound(raw.get("to"), "to", str(path)) if "to" in raw else None
+    start = _parse_bound(raw_object.get("from"), "from", str(path)) if "from" in raw_object else None
+    end = _parse_bound(raw_object.get("to"), "to", str(path)) if "to" in raw_object else None
     if start is not None and end is not None and start > end:
         raise ValueError(f"{path}: from is after to")
     parsed = _parse_videos(path, videos)
     if start is not None or end is not None:
         parsed = [video for video in parsed if _in_range(video.published, start, end)]
-    sort = _parse_sort(raw.get("sort"), str(path)) if "sort" in raw else None
-    return Catalog(videos=parsed, sort=sort)
+    sort = _parse_sort(raw_object.get("sort"), str(path)) if "sort" in raw_object else None
+    return Catalog(
+        videos=parsed,
+        sort=sort,
+        output=_parse_output(raw_object),
+        content=_parse_content(raw_object),
+    )
 
 
 def order_catalog(videos: list[Video], sort: str = "desc") -> list[Video]:
@@ -71,6 +79,23 @@ def _parse_videos(path: Path, raw: list[object]) -> list[Video]:
     for index, entry in enumerate(raw):
         videos.append(_parse_entry(path, index, entry, seen))
     return videos
+
+
+def _parse_output(raw: dict[str, object]) -> Path | None:
+    paths = raw.get("paths")
+    if not isinstance(paths, dict):
+        return None
+    value = paths.get("output")
+    if not isinstance(value, str) or not value.strip():
+        return None
+    return Path(value.strip())
+
+
+def _parse_content(raw: dict[str, object]) -> dict[str, object] | None:
+    content = raw.get("content")
+    if not isinstance(content, dict):
+        return None
+    return content
 
 
 def _parse_sort(value: object, where: str) -> str:

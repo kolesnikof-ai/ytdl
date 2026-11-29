@@ -32,7 +32,6 @@ from ytdl.state import (
 )
 from ytdl.theme import (
     load_colors,
-    load_content_settings,
     load_download_settings,
     load_screen_settings,
     style_token,
@@ -405,7 +404,7 @@ class _Screen:
         if not has_items:
             self.show_message("Queue is empty", "info")
             return
-        if not load_content_settings().selected:
+        if not self.prepared.content.selected:
             self.show_message("Nothing selected in [content]", "error")
             return
         missing = missing_tools()
@@ -633,6 +632,7 @@ class _Screen:
                 on_item=self._on_item,
                 on_progress=self._on_progress,
                 on_update=self._redraw,
+                content=self.prepared.content,
             )
         except RuntimeError as exc:
             self.show_message(str(exc), "error")

@@ -9,6 +9,7 @@ from pathlib import Path
 
 from ytdl.sources import Video, load_source, order_catalog
 from ytdl.state import META_DIR, State, load_state, reconcile, save_state
+from ytdl.theme import ContentSettings, load_content_settings
 
 
 @dataclass
@@ -17,13 +18,22 @@ class Prepared:
     videos: list[Video]
     state: State
     out_dir: Path
+    content: ContentSettings
     state_path: Path
     lock: threading.RLock
 
 
-def prepare(source: Path, out_root: Path, *, sort: str = "desc") -> Prepared:
+def prepare(
+    source: Path,
+    out_root: Path,
+    *,
+    sort: str = "desc",
+    honor_catalog_output: bool = False,
+) -> Prepared:
     catalog = load_source(source)
     videos = order_catalog(catalog.videos, catalog.sort or sort)
+    if honor_catalog_output and catalog.output is not None and catalog.output.is_dir():
+        out_root = catalog.output
     out_dir = out_root / source.stem
     path = meta_dir(out_dir) / "state.json"
     state = load_state(path, source.name)
@@ -35,6 +45,7 @@ def prepare(source: Path, out_root: Path, *, sort: str = "desc") -> Prepared:
         videos=videos,
         state=state,
         out_dir=out_dir,
+        content=load_content_settings(overlay=catalog.content),
         state_path=path,
         lock=threading.RLock(),
     )

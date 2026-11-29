@@ -143,17 +143,25 @@ _COVER_FORMATS = {"origin", "jpg", "png", "webp"}
 _LANG = re.compile(r"^[a-z][a-z0-9-]*$")
 
 
-def load_content_settings(path: Path | None = None) -> ContentSettings:
+def load_content_settings(path: Path | None = None, overlay: object = None) -> ContentSettings:
+    """Read ``config.toml``, then apply a catalog ``content`` object on top.
+
+    A missing section or a value that does not parse leaves the current field.
+    """
     settings = ContentSettings()
-    section = _read_config(path).get("content")
+    _apply_content(settings, _read_config(path).get("content"))
+    _apply_content(settings, overlay)
+    return settings
+
+
+def _apply_content(settings: ContentSettings, section: object) -> None:
     if not isinstance(section, dict):
-        return settings
+        return
     _apply_video(settings, section.get("video"))
     _apply_audio(settings, section.get("audio"))
     _apply_subtitle(settings, section.get("subtitle"))
     _apply_cover(settings, section.get("cover"))
     _apply_info(settings, section.get("info"))
-    return settings
 
 
 def load_download_settings(path: Path | None = None) -> DownloadSettings:

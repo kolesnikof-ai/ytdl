@@ -1,4 +1,5 @@
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -177,6 +178,141 @@ class SourceTests(unittest.TestCase):
             path.write_text(json.dumps({"videos": "nope"}), encoding="utf-8")
             with self.assertRaises(ValueError):
                 load_source(path)
+
+    def test_catalog_reads_output_and_content(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            path = Path(raw) / "show.json"
+            path.write_text(
+                json.dumps(
+                    {
+                        "paths": {"output": "  downloads  "},
+                        "content": {
+                            "video": {"format": "webm", "quality": "nope", "extra": 1},
+                            "subtitle": {"langs": "ru"},
+                        },
+                        "videos": [{"id": "a", "title": "A"}],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            catalog = load_source(path)
+            self.assertEqual(catalog.output, Path("downloads"))
+            assert catalog.content is not None
+            video = catalog.content["video"]
+            assert isinstance(video, dict)
+            self.assertEqual(video["format"], "webm")
+            self.assertEqual([item.id for item in catalog.videos], ["a"])
+
+            path.write_text(
+                json.dumps({"paths": {"output": ""}, "videos": [{"id": "a", "title": "A"}]}),
+                encoding="utf-8",
+            )
+            self.assertIsNone(load_source(path).output)
+            path.write_text(
+                json.dumps({"paths": {"output": 3}, "videos": [{"id": "a", "title": "A"}]}),
+                encoding="utf-8",
+            )
+            self.assertIsNone(load_source(path).output)
+            path.write_text(
+                json.dumps(
+                    {
+                        "paths": "downloads",
+                        "content": ["nope"],
+                        "videos": [{"id": "a", "title": "A"}],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            catalog = load_source(path)
+            self.assertIsNone(catalog.output)
+            self.assertIsNone(catalog.content)
+            path.write_text(json.dumps([{"id": "a", "title": "A"}]), encoding="utf-8")
+            catalog = load_source(path)
+            self.assertIsNone(catalog.output)
+            self.assertIsNone(catalog.content)
+
+    def test_catalog_output_and_content_apply_on_open(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            listed = root / "from-list"
+            listed.mkdir()
+            other = root / "other"
+            other.mkdir()
+            missing = root / "absent"
+            (root / "clips").mkdir()
+            source = root / "show.json"
+            (root / "config.toml").write_text(
+                "\n".join(
+                    [
+                        "[content.video]",
+                        'format = "mp4"',
+                        'quality = "720"',
+                        "[content.audio]",
+                        "file = false",
+                        "[content.subtitle]",
+                        'langs = "en"',
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            source.write_text(
+                json.dumps(
+                    {
+                        "paths": {"output": str(listed)},
+                        "content": {
+                            "video": {"format": "webm", "quality": "nope"},
+                            "audio": {"file": True},
+                        },
+                        "videos": [{"id": "a", "title": "A"}],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            previous = os.getcwd()
+            os.chdir(root)
+            try:
+                honored = prepare(source, other, honor_catalog_output=True)
+                self.assertEqual(honored.out_dir, listed / "show")
+                self.assertEqual(honored.content.video_format, "webm")
+                self.assertEqual(honored.content.video_quality, "720")
+                self.assertTrue(honored.content.audio_file)
+                self.assertEqual(honored.content.subtitle_langs, "en")
+                self.assertTrue(honored.content.video_file)
+
+                source.write_text(
+                    json.dumps(
+                        {
+                            "paths": {"output": str(missing)},
+                            "videos": [{"id": "a", "title": "A"}],
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                fallback = prepare(source, other, honor_catalog_output=True)
+                self.assertEqual(fallback.out_dir, other / "show")
+                self.assertFalse(missing.exists())
+
+                source.write_text(
+                    json.dumps(
+                        {
+                            "paths": {"output": str(listed)},
+                            "videos": [{"id": "a", "title": "A"}],
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                forced = prepare(source, other, honor_catalog_output=False)
+                self.assertEqual(forced.out_dir, other / "show")
+
+                source.write_text(
+                    json.dumps({"paths": {"output": "clips"}, "videos": []}),
+                    encoding="utf-8",
+                )
+                relative = prepare(source, other, honor_catalog_output=True)
+                self.assertEqual(relative.out_dir, Path("clips") / "show")
+                self.assertEqual(relative.out_dir.resolve(), (root / "clips" / "show").resolve())
+            finally:
+                os.chdir(previous)
 
 
 if __name__ == "__main__":

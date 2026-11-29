@@ -7,6 +7,7 @@ import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
 from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.keys import Keys
@@ -499,6 +500,204 @@ class CliTests(unittest.TestCase):
             source, _data, out = resolve_locations(catalog, chosen, config_path=config)
             self.assertEqual(source, catalog)
             self.assertEqual(out, chosen)
+
+    def test_out_flag_beats_catalog_output(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            catalog_out = root / "from-list"
+            catalog_out.mkdir()
+            forced = root / "from-flag"
+            forced.mkdir()
+            source = root / "show.json"
+            source.write_text(
+                json.dumps({"paths": {"output": str(catalog_out)}, "videos": []}),
+                encoding="utf-8",
+            )
+            opened: dict[str, object] = {}
+
+            def spy_prepare(*args: object, **kwargs: object):
+                prepared = prepare(*args, **kwargs)
+                opened["prepared"] = prepared
+                opened["honor"] = kwargs.get("honor_catalog_output")
+                return prepared
+
+            with patch("ytdl.cli.prepare", side_effect=spy_prepare), redirect_stdout(io.StringIO()):
+                code = main(["--source", str(source), "--out", str(forced), "status"])
+            self.assertEqual(code, 0)
+            self.assertFalse(opened["honor"])
+            self.assertEqual(opened["prepared"].out_dir, forced / "show")
+
+            with patch("ytdl.cli.prepare", side_effect=spy_prepare), redirect_stdout(io.StringIO()):
+                code = main(["--source", str(source), "status"])
+            self.assertEqual(code, 0)
+            self.assertTrue(opened["honor"])
+            self.assertEqual(opened["prepared"].out_dir, catalog_out / "show")
+
+    def test_start_uses_the_catalog_content_profile(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            source = root / "show.json"
+            out = root / "downloads"
+            out.mkdir()
+            (root / "config.toml").write_text(
+                "\n".join(
+                    [
+                        "[content.video]",
+                        "file = true",
+                        'format = "mp4"',
+                        "[content.audio]",
+                        "file = false",
+                        "[content.subtitle]",
+                        "file = false",
+                        "[content.cover]",
+                        "file = false",
+                        "[content.info]",
+                        "file = false",
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            source.write_text(
+                json.dumps(
+                    {
+                        "content": _content_flags(False),
+                        "videos": [{"id": "aaa", "title": "One"}],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            previous = os.getcwd()
+            os.chdir(root)
+            try:
+                prepared = prepare(source, out)
+                enqueue(prepared.state, ["aaa"])
+                save_state(prepared.state_path, prepared.state)
+                stderr = io.StringIO()
+                with redirect_stderr(stderr):
+                    code = main(["--source", str(source), "--out", str(out), "start"])
+                self.assertEqual(code, 2)
+                self.assertIn("Nothing selected in [content]", stderr.getvalue())
+
+                source.write_text(
+                    json.dumps(
+                        {
+                            "content": {
+                                "video": {"file": True, "format": "webm"},
+                            },
+                            "videos": [{"id": "aaa", "title": "One"}],
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                seen: dict[str, object] = {}
+
+                def fake_run_queue(*_args: object, **kwargs: object) -> str:
+                    seen["content"] = kwargs.get("content")
+                    return "finished"
+
+                with (
+                    patch("ytdl.cli.missing_tools", return_value=[]),
+                    patch("ytdl.cli.run_queue", side_effect=fake_run_queue),
+                    redirect_stdout(io.StringIO()),
+                ):
+                    code = main(["--source", str(source), "--out", str(out), "start"])
+            finally:
+                os.chdir(previous)
+            self.assertEqual(code, 0)
+            content = seen["content"]
+            self.assertEqual(content.video_format, "webm")
+            self.assertTrue(content.video_file)
+
+    def test_screen_uses_the_catalog_content_profile(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            source = root / "show.json"
+            out = root / "downloads"
+            out.mkdir()
+            (root / "config.toml").write_text(
+                "\n".join(
+                    [
+                        "[content.video]",
+                        "file = true",
+                        'format = "mp4"',
+                        'quality = "720"',
+                        "[content.audio]",
+                        "file = false",
+                        "[content.subtitle]",
+                        "file = true",
+                        'langs = "en"',
+                        "[content.cover]",
+                        "file = false",
+                        "[content.info]",
+                        "file = true",
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            source.write_text(
+                json.dumps(
+                    {
+                        "content": _content_flags(False),
+                        "videos": [{"id": "aaa", "title": "One"}],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            previous = os.getcwd()
+            os.chdir(root)
+            try:
+                blocked = _Screen(prepare(source, out))
+                enqueue(blocked.prepared.state, ["aaa"])
+                with patch("ytdl.session.run_queue") as run_queue:
+                    blocked.start_download()
+                self.assertFalse(blocked.downloading)
+                self.assertEqual(blocked.message, "Nothing selected in [content]")
+                run_queue.assert_not_called()
+
+                source.write_text(
+                    json.dumps(
+                        {
+                            "content": {
+                                "video": {"format": "webm", "quality": "nope"},
+                            },
+                            "videos": [{"id": "aaa", "title": "One"}],
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                screen = _Screen(prepare(source, out))
+                enqueue(screen.prepared.state, ["aaa"])
+                seen: dict[str, object] = {}
+
+                def fake_run_queue(*_args: object, **kwargs: object) -> str:
+                    seen["content"] = kwargs.get("content")
+                    return "finished"
+
+                with (
+                    patch("ytdl.session.missing_tools", return_value=[]),
+                    patch("ytdl.session.run_queue", side_effect=fake_run_queue),
+                ):
+                    screen.start_download()
+                    assert screen.thread is not None
+                    screen.thread.join(timeout=2)
+            finally:
+                os.chdir(previous)
+            self.assertFalse(screen.downloading)
+            content = seen["content"]
+            self.assertIs(content, screen.prepared.content)
+            self.assertEqual(content.video_format, "webm")
+            self.assertEqual(content.video_quality, "720")
+            self.assertEqual(content.subtitle_langs, "en")
+
+
+def _content_flags(enabled: bool) -> dict[str, dict[str, bool]]:
+    return {
+        "video": {"file": enabled},
+        "audio": {"file": enabled},
+        "subtitle": {"file": enabled},
+        "cover": {"file": enabled},
+        "info": {"file": enabled},
+    }
 
 
 if __name__ == "__main__":
