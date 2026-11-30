@@ -1,0 +1,47 @@
+{
+  "sort": "desc",
+  "from": "2024-01-01",
+  "to": "2026-06-08",
+  "paths": {
+    "output": "downloads"
+  },
+  "content": {
+    "video": {
+      "file": true,
+      "audio": true,
+      "cover": true,
+      "format": "mp4",
+      "quality": "1080"
+    },
+    "audio": {
+      "file": true,
+      "format": "m4a",
+      "quality": "best"
+    },
+    "subtitle": {
+      "file": true,
+      "format": "srt",
+      "langs": "en,ru"
+    },
+    "cover": {
+      "file": true,
+      "format": "jpg",
+      "quality": "best"
+    },
+    "info": {
+      "file": true
+    }
+  },
+  "videos": [
+    {
+      "id": "acASMkG_LvQ",
+      "published": "2026-06-08",
+      "title": "Example title"
+    },
+    {
+      "id": "xDKBqUywrL4",
+      "published": "2024-05-01",
+      "title": "Another example"
+    }
+  ]
+}

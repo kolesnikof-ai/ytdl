@@ -1,7 +1,5 @@
 {
   "sort": "desc",
-  "from": "",
-  "to": "",
   "videos": [
     {
       "id": "acASMkG_LvQ",
@@ -10,7 +8,6 @@
     },
     {
       "id": "xDKBqUywrL4",
-      "published": null,
       "title": "Example without a date"
     }
   ]
